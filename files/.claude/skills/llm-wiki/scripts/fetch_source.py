@@ -138,7 +138,13 @@ def decoded(data: bytes, encoding: str = "identity") -> bytes:
 
 
 def environment() -> str:
-    return "cloud" if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else "local"
+    """"cloud" in a Claude Code cloud session, decided by the kernel's one helper (cloud mode R1.1)."""
+    import sys
+    lib = str(Path(__file__).resolve().parents[4] / ".claude" / "hooks" / "_lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    from brain_common import is_cloud
+    return "cloud" if is_cloud() else "local"
 
 
 def transient(stop: Stop) -> bool:

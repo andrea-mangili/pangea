@@ -26,6 +26,7 @@ from brain_common import (  # noqa: E402
     list_actions, list_journal_dates, load_config, now_local, parse_frontmatter, parse_hhmm,
     read_stdin_json, runtime_dir, set_frontmatter_fields,
 )
+from brain_common import is_cloud  # noqa: E402
 from journal_triggers import classify  # noqa: E402
 from approvals import is_task_notification  # noqa: E402
 
@@ -235,6 +236,8 @@ def handle_ordinary(root, cfg, now, session_id):
 
 
 def main() -> int:
+    if is_cloud():  # cloud mode R2.3: no page, no action record in a cloud session: the journal stays on the Mac
+        return 0
     try:
         event = read_stdin_json()
     except BrainError as exc:

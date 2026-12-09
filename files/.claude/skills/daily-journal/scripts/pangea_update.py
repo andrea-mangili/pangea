@@ -89,7 +89,7 @@ GIT_SAFE = ["--literal-pathspecs", "-c", "core.hooksPath=" + os.devnull, "-c", "
             "-c", "core.pager=cat"]
 RELEASE_RE = re.compile(r"v\d+\.\d+\.\d+")
 URGENT_RE = re.compile(r"^Urgent:[ \t]*(\S[^\n]*?)[ \t]*$", re.M)
-DEFAULT_REPO = "https://github.com/andrea-mangili/pangea.git"
+DEFAULT_REPO = "https://github.com/pangea-brain/pangea.git"
 # install.py placeholders; a connected brain must give each one the release uses
 
 

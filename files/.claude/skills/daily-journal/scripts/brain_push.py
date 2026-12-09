@@ -53,7 +53,7 @@ HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parents[3] / "hooks" / "_lib"))
 sys.path.insert(0, str(HERE.parents[2] / "brain-lint" / "scripts"))
 
-from brain_common import BrainError, find_root, load_config, now_local, parse_frontmatter  # noqa: E402
+from brain_common import BrainError, find_root, is_cloud, load_config, now_local, parse_frontmatter  # noqa: E402
 from secret_patterns import SECRET_FILE_RE  # noqa: E402
 import brain_lint  # noqa: E402
 import test_run  # noqa: E402
@@ -205,6 +205,10 @@ def precheck(root, cfg, expect_head=None, only=None):
     branch = git(root, "symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
     ctx["branch"] = branch
     add("branch", bool(branch), branch or "detached HEAD")
+    if is_cloud():  # cloud mode R3.1: a cloud session never commits or pushes main; the Mac merges it
+        ctx["cloud_main"] = branch == "main"
+        add("cloud_mode", not ctx["cloud_main"], CLOUD_MAIN if ctx["cloud_main"] else
+            f"cloud session on {branch or 'detached HEAD'}: pushes this branch, the Mac merges it")
     remote = g.get("push_remote") or "origin"
     ctx["remote"] = remote
     url = git(root, "remote", "get-url", remote, check=False).stdout.strip()
@@ -248,6 +252,10 @@ def precheck(root, cfg, expect_head=None, only=None):
     return checks, ctx
 
 
+CLOUD_MAIN = ("cloud mode: a cloud session does not commit or push main; switch to a session branch "
+              "(claude/...), push it, and the Mac merges it into main")
+
+
 def remote_head(root, remote, branch):
     r = git(root, "ls-remote", remote, f"refs/heads/{branch}", timeout=120)
     return (r.stdout.split() or [None])[0]
@@ -285,6 +293,9 @@ def _run(root, cfg, a, waited_s=0.0):
     checks, ctx = precheck(root, cfg, a.expect_head, a.only)
     result = {"ok": False, "mode": "run", "git_mode": ctx["git_mode"], "checks": checks,
               "commit": None, "pushed": False, "waited_s": waited_s}
+    if ctx.get("cloud_main"):
+        result["refused"] = CLOUD_MAIN
+        return out(result, 1)
     if not all(c["ok"] for c in checks):
         result["problems"] = [f"{c['check']}: {c['detail']}" for c in checks if not c["ok"]]
         return out(result, 1)

@@ -17,10 +17,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 
 from brain_common import BrainError, emit, find_root, load_config, read_stdin_json  # noqa: E402
+from brain_common import is_cloud  # noqa: E402
 import observations  # noqa: E402
 
 
 def main() -> int:
+    if is_cloud():  # cloud mode R2.4: nothing written under the runtime folder in a cloud session: the journal stays on the Mac
+        return 0
     try:
         event = read_stdin_json()
         root = find_root(event)

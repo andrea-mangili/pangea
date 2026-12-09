@@ -48,7 +48,7 @@ Still in Ubuntu, in your Linux home folder (not under `/mnt/c`):
 
 ```bash
 cd ~
-git clone https://github.com/andrea-mangili/pangea.git
+git clone https://github.com/pangea-brain/pangea.git
 python3 pangea/install.py --target ~/my-brain --owner <YourName> --brain-name my-brain --profile <profile>
 ```
 

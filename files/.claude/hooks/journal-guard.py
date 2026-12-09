@@ -20,6 +20,7 @@ from brain_common import (  # noqa: E402
     journal_status, list_actions, load_config, now_local, read_stdin_json,
     runtime_dir,
 )
+from brain_common import is_cloud  # noqa: E402
 
 
 def unfinished(root, cfg, now, session_id):
@@ -39,6 +40,8 @@ def unfinished(root, cfg, now, session_id):
 
 
 def main() -> int:
+    if is_cloud():  # cloud mode R2.3: never blocks or continues a Stop in a cloud session: the journal stays on the Mac
+        return 0
     try:
         event = read_stdin_json()
     except BrainError as exc:

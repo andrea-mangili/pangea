@@ -72,7 +72,7 @@ JSON parser). Change it deliberately: it is a governed file.
   },
   "pangea": {
     "auto_update": true,
-    "repo": "https://github.com/andrea-mangili/pangea.git",
+    "repo": "https://github.com/pangea-brain/pangea.git",
     "delay_hours": 48
   },
   "features": {
@@ -219,6 +219,7 @@ stdlib only).
 | UserPromptSubmit | `diary-news.py` | other brains' new shared-diary entries, arrived mid-session, as data, each once |
 | UserPromptSubmit | `approval-grant.py` | turn-scoped approval grant from {{OWNER}}'s approval phrase |
 | PreToolUse, PermissionRequest | `memory-write-guard.py` | governed-write and secret guard |
+| PreToolUse (Bash) | `cloud-push-guard.py` | in a cloud session (`CLAUDE_CODE_REMOTE=true`), denies a command that would push to `main`; work goes on the session branch, merged by the Mac |
 | PostToolUse | `action-audit.py` | minimized local audit |
 | UserPromptSubmit, PostToolUse, PostToolUseFailure, Stop, SessionEnd | `capture.py` | automatic capture of prompts, tool calls and session end, secrets redacted, local (migration 0040); the first prompt claims ended sessions, session end returns an unconsolidated claim (ob-007) |
 | Stop, SessionEnd | `journal-guard.py` | at most one continuation for a pending close |

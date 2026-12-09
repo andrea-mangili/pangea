@@ -144,6 +144,14 @@ def emit(obj: Dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
+def is_cloud() -> bool:
+    """True only in a Claude Code cloud session: CLAUDE_CODE_REMOTE set exactly to "true".
+
+    The one detection point of cloud mode (requirement R1.1); read at every call, never cached.
+    """
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+
+
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

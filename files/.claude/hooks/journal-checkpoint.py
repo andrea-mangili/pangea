@@ -30,6 +30,7 @@ from brain_common import (  # noqa: E402
     journal_status, load_config, now_local, parse_hhmm, read_stdin_json,
     runtime_dir,
 )
+from brain_common import is_cloud  # noqa: E402
 import reply_language  # noqa: E402
 
 INTERVAL_MIN = 30
@@ -87,6 +88,8 @@ def current_day(root: Path, cfg, now: dt.datetime) -> dt.date | None:
 
 
 def main() -> int:
+    if is_cloud():  # cloud mode R2.3: no checkpoint request, no baseline in a cloud session: the journal stays on the Mac
+        return 0
     try:
         event = read_stdin_json()
     except BrainError as exc:

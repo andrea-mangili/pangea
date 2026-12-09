@@ -1,6 +1,6 @@
-# Brain kernel 0.3.65
+# Brain kernel 0.3.66
 
-Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.py --target <brain folder> --owner <Name> --brain-name <name> --profile company|personal` (or `--brain-kind personal|shared` without a profile; see `install.py --help`).
+Exported 2026-12-09 from the origin brain `cf9fa37a`. Install: `python3 install.py --target <brain folder> --owner <Name> --brain-name <name> --profile company|personal` (or `--brain-kind personal|shared` without a profile; see `install.py --help`).
 
 | File | sha256[:12] |
 |---|---|
@@ -11,7 +11,7 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.brain/agents/source-verifier.md` | 319459c85624 |
 | `.brain/agents/test-author.md` | 18a5a42e209a |
 | `.brain/capability-map.md` | b469724bece4 |
-| `.brain/config.md` | a9278a9f49c3 |
+| `.brain/config.md` | bbcb9e76a8be |
 | `.brain/contracts/agent-contract.md` | 23422a45920f |
 | `.brain/contracts/eval-contract.md` | 3c4a39de1db3 |
 | `.brain/contracts/skill-contract.md` | 2753534642f7 |
@@ -76,6 +76,9 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.brain/evals/hooks/test_brain_push_lockwait_units.py` | 52f02d259857 |
 | `.brain/evals/hooks/test_budget_boundaries.py` | 6b8af41f06e3 |
 | `.brain/evals/hooks/test_capture.py` | 3ea4acebe3ac |
+| `.brain/evals/hooks/test_cloud_mode_hooks.py` | b89511eb0104 |
+| `.brain/evals/hooks/test_cloud_mode_mutation.py` | 8cbc61ff5367 |
+| `.brain/evals/hooks/test_cloud_mode_review1.py` | 591fee89dce6 |
 | `.brain/evals/hooks/test_code_size_log.py` | f6f14739bf3e |
 | `.brain/evals/hooks/test_code_size_log_extra.py` | a07751a78218 |
 | `.brain/evals/hooks/test_compact_handoff.py` | 5299a3d29561 |
@@ -189,7 +192,7 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.brain/memory-policy.md` | 7b4b628f8d86 |
 | `.brain/migrations/.gitkeep` | e3b0c44298fc |
 | `.brain/references/cross-brain.md` | 45526672ea09 |
-| `.brain/references/kernel-origin.md` | b39ae8ff233b |
+| `.brain/references/kernel-origin.md` | 05f6c764baea |
 | `.brain/references/llm-wiki.md` | a8caaed62597 |
 | `.brain/risk-profile.md` | ff88dcb66c33 |
 | `.brain/schema.md` | efa535258795 |
@@ -204,8 +207,9 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.claude/agents/test-author.md` | ef4a7760f3f0 |
 | `.claude/hooks/_lib/agent_memory.py` | b598136d5094 |
 | `.claude/hooks/_lib/approvals.py` | ef6bb6d22b75 |
-| `.claude/hooks/_lib/brain_common.py` | 6976a576332b |
+| `.claude/hooks/_lib/brain_common.py` | ed81ea434160 |
 | `.claude/hooks/_lib/brain_projects.py` | e978c4ae2e51 |
+| `.claude/hooks/_lib/cloud_catchup.py` | 891783b54d29 |
 | `.claude/hooks/_lib/git_sync.py` | 81fa8b0816d2 |
 | `.claude/hooks/_lib/invisible.py` | 62b6c7efb0ff |
 | `.claude/hooks/_lib/journal_triggers.py` | bcf1af4747db |
@@ -218,14 +222,15 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.claude/hooks/action-audit.py` | 9c828f501c38 |
 | `.claude/hooks/agent-guard.py` | 1e9bb41d64ad |
 | `.claude/hooks/approval-grant.py` | f3817bead738 |
-| `.claude/hooks/capture.py` | b32fdb5e684c |
+| `.claude/hooks/capture.py` | 07f472360745 |
+| `.claude/hooks/cloud-push-guard.py` | e321be9bad00 |
 | `.claude/hooks/compact-handoff.py` | 13c2cb745878 |
 | `.claude/hooks/diary-news.py` | 5787e8ab8512 |
 | `.claude/hooks/error-recall.py` | a259ab5465a0 |
-| `.claude/hooks/journal-auto.py` | b139a2b7dcad |
-| `.claude/hooks/journal-checkpoint.py` | 9933482f0726 |
-| `.claude/hooks/journal-guard.py` | 55c61850c8cb |
-| `.claude/hooks/journal-trigger.py` | adb176c6869a |
+| `.claude/hooks/journal-auto.py` | 624347ae8139 |
+| `.claude/hooks/journal-checkpoint.py` | 03a60e954103 |
+| `.claude/hooks/journal-guard.py` | 0da798ac54b0 |
+| `.claude/hooks/journal-trigger.py` | 80596132d686 |
 | `.claude/hooks/memory-context.py` | 89ca3dc25660 |
 | `.claude/hooks/memory-rules.py` | bca50e112dc7 |
 | `.claude/hooks/memory-write-guard.py` | 08d70a015ab9 |
@@ -234,7 +239,7 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.claude/hooks/session-title.py` | c0b4faa45ac0 |
 | `.claude/hooks/transcript-archive.py` | fa3707234c7e |
 | `.claude/mcp/brain_mcp.py` | f5558aa2bfc1 |
-| `.claude/settings.json` | 5180808e91d3 |
+| `.claude/settings.json` | 8c1e014d94bf |
 | `.claude/skills/brain-lint/SKILL.md` | 90b8ae938730 |
 | `.claude/skills/brain-lint/scripts/acceptance_lock.py` | 11d77dab5959 |
 | `.claude/skills/brain-lint/scripts/attach_machine.py` | c6ff72fac58e |
@@ -269,12 +274,12 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.claude/skills/challenge/SKILL.md` | 80f48ff0cf9a |
 | `.claude/skills/daily-journal/SKILL.md` | 6b2f7cb54e93 |
 | `.claude/skills/daily-journal/pangea-signers` | 4bf546be68e5 |
-| `.claude/skills/daily-journal/scripts/brain_push.py` | c1d2c488afa4 |
+| `.claude/skills/daily-journal/scripts/brain_push.py` | 2e98480392e7 |
 | `.claude/skills/daily-journal/scripts/diary_entry.py` | 6b2621199b58 |
 | `.claude/skills/daily-journal/scripts/journal_state.py` | 85ee43cf6365 |
 | `.claude/skills/daily-journal/scripts/log_trim.py` | 8615b6d84904 |
 | `.claude/skills/daily-journal/scripts/model_watch.py` | f4ebda83a30d |
-| `.claude/skills/daily-journal/scripts/pangea_update.py` | 730d6ab6555b |
+| `.claude/skills/daily-journal/scripts/pangea_update.py` | ef9615a8f5c1 |
 | `.claude/skills/daily-journal/scripts/storage_scan.py` | e579568eb6db |
 | `.claude/skills/daily-journal/scripts/upgrade_steps.py` | f500668cfcf2 |
 | `.claude/skills/daily-journal/scripts/upkeep_scan.py` | e9fe788103bd |
@@ -292,7 +297,7 @@ Exported 2026-12-09 from the origin brain `9022da73`. Install: `python3 install.
 | `.claude/skills/llm-wiki/references/ingest.md` | bb9502bc0216 |
 | `.claude/skills/llm-wiki/references/lint.md` | 1158bcfb8ea5 |
 | `.claude/skills/llm-wiki/references/query.md` | ab0bc67198ff |
-| `.claude/skills/llm-wiki/scripts/fetch_source.py` | 4dd917fe3630 |
+| `.claude/skills/llm-wiki/scripts/fetch_source.py` | 7d36d1caf43b |
 | `.claude/skills/llm-wiki/scripts/wiki_lint.py` | b6fe729c260b |
 | `.claude/skills/llm-wiki/scripts/wiki_sources.py` | 4fc1551e09cd |
 | `.claude/skills/onboard-existing-system/SKILL.md` | 2b8601377314 |

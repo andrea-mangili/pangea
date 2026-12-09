@@ -167,6 +167,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-push-guard.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud-push-guard.py\" || true",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PermissionRequest": [

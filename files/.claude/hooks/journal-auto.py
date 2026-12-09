@@ -41,11 +41,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 
 from brain_common import (  # noqa: E402
-    BrainError, atomic_write, create_action, emit, find_root, iso, journal_path, journal_rel,
+    BrainError, atomic_write, create_action, emit, find_root, is_cloud, iso, journal_path, journal_rel,
     journal_status, journal_template, list_actions, list_journal_dates, load_config,
     now_local, parse_frontmatter, parse_hhmm, read_stdin_json, runtime_dir,
     set_frontmatter_fields,
 )
+import cloud_catchup  # noqa: E402
 import git_sync  # noqa: E402
 import lock  # noqa: E402
 
@@ -307,7 +308,7 @@ def start_night_catchup(root: Path, cfg) -> None:
     sessions still open."""
     night = cfg.get("night") if isinstance(cfg, dict) else None
     mode = night.get("mode") if isinstance(night, dict) else None
-    if mode in (None, "off") or unattended() or os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+    if mode in (None, "off") or unattended() or is_cloud():
         return
     script = root / ".claude/skills/brain-memory/scripts/night_consolidate.py"
     if not script.is_file():
@@ -430,8 +431,23 @@ def record_model(root: Path, cfg: dict, event: dict) -> None:
         pass
 
 
+def cloud_start(event: dict) -> int:
+    """Cloud mode (R2.1, R5): no page, no seal, no record, no pull, no jobs; only the catch-up of
+    earlier session branches, then exactly one systemMessage."""
+    try:
+        root = find_root(event)
+        result = cloud_catchup.catch_up(root)
+    except Exception as exc:  # the hook never fails a session start
+        result = {"state": "fetch-failed", "detail": type(exc).__name__}
+    emit({"systemMessage": cloud_catchup.message(result)})
+    return 0
+
+
 def main() -> int:
     if sys.argv[1:] == ["--seal-only"]:
+        if is_cloud():  # cloud mode R2.2: the journal stays on the Mac, nothing is sealed here
+            emit({"ok": True, "sealed": [], "paths": [], "skipped": []})
+            return 0
         try:
             root = find_root()
             cfg = load_config(root)
@@ -445,6 +461,8 @@ def main() -> int:
     except BrainError as exc:
         emit({"systemMessage": f"⚠️ brain journal-auto: input non valido ({exc})."})
         return 0
+    if is_cloud():
+        return cloud_start(event)
     try:
         root = find_root(event)
         cfg = load_config(root)

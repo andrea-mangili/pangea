@@ -6,8 +6,8 @@
 Pangea gives each project a brain that remembers.</b></p>
 
 <p align="center">
-  <a href="https://github.com/andrea-mangili/pangea/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/andrea-mangili/pangea?label=release&color=1B2542"></a>
-  <a href="https://github.com/andrea-mangili/pangea/actions"><img alt="Install and test" src="https://img.shields.io/github/actions/workflow/status/andrea-mangili/pangea/test.yml?branch=main&label=install%20%2B%20test"></a>
+  <a href="https://github.com/pangea-brain/pangea/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/pangea-brain/pangea?label=release&color=1B2542"></a>
+  <a href="https://github.com/pangea-brain/pangea/actions"><img alt="Install and test" src="https://img.shields.io/github/actions/workflow/status/pangea-brain/pangea/test.yml?branch=main&label=install%20%2B%20test"></a>
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-1B2542"></a>
 </p>
 
@@ -34,7 +34,7 @@ brain picks it up by itself, while your own notes stay as you left them.
 You need Claude Code, Python 3.10 or newer, and Git.
 
 ```bash
-git clone https://github.com/andrea-mangili/pangea.git
+git clone https://github.com/pangea-brain/pangea.git
 cd pangea
 claude "Read INSTALL.md and install a Pangea brain for me"
 ```
@@ -42,7 +42,7 @@ claude "Read INSTALL.md and install a Pangea brain for me"
 Or skip the terminal and ask Claude Code directly (type it, or dictate it with `/voice`):
 
 ```text
-Install a Pangea brain for me from https://github.com/andrea-mangili/pangea: clone it, read its INSTALL.md and follow it.
+Install a Pangea brain for me from https://github.com/pangea-brain/pangea: clone it, read its INSTALL.md and follow it.
 ```
 
 Claude asks a few questions (your name, the brain's folder, what kind of brain), checks the
