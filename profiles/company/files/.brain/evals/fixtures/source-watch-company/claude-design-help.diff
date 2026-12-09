@@ -1,0 +1,13 @@
+# SYNTHETIC FIXTURE — visible-text diff of the Claude Design help page
+# (src-claude-design-help), local watch cache. Not a real page change.
+--- previous
++++ current
+@@ Export and share @@
+-Export your design as a .zip, PDF, PPTX or standalone HTML, or use "Send to…".
++Export your design as a .zip, PDF, PPTX, standalone HTML or a Figma file, or use "Send to…".
+@@ Handoff to Claude Code @@
+-Choose "Handoff to Claude Code" to send a bundle to your local agent or to Claude Code Web.
++Choose "Handoff to Claude Code" to send a bundle to your local agent or to Claude Code Web. Local handoff requires Claude Code 9.1 or later.
+@@ Availability @@
+-Claude Design is in beta on Pro, Max, Team, and Enterprise plans.
++Claude Design is in beta on Pro, Max, Team, and Enterprise plans. On Team and Enterprise, an owner must turn it on in the organization settings.

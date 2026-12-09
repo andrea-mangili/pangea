@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(~/Library/Mail/**)",
+      "Read(~/Library/Messages/**)",
+      "Read(~/Library/Keychains/**)"
+    ]
+  },
+  "env": {
+    "DISABLE_ERROR_REPORTING": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
+  },
+  "sandbox": {
+    "filesystem": {
+      "denyWrite": [
+        "./.brain/profile.md"
+      ]
+    }
+  }
+}

@@ -1,0 +1,13 @@
+
+# --- Company profile: data plane (never versioned) -------------------------
+# Sequencing and analysis data belong outside the brain (AGENTS.md § 14).
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.sam
+*.cram
+*.vcf
+*.vcf.gz
+*.biom

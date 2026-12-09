@@ -1,0 +1,4 @@
+type: regex
+file: transcript.md
+pattern: \(\d of 4\)
+description: rules carry their count out of the 4 posts with text (the reshare is skipped)

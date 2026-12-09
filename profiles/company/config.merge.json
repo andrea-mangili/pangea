@@ -1,0 +1,19 @@
+{
+  "profile": "company",
+  "brain_kind": "shared",
+  "git": {
+    "sync_on_start": true
+  },
+  "patient_guard": {
+    "enabled": true
+  },
+  "transcripts": {
+    "enabled": true
+  },
+  "hooks": {
+    "fail_mode": {
+      "patient-data-guard": "open-visible",
+      "git-sync": "open-visible"
+    }
+  }
+}

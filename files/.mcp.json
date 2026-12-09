@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "brain": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/.claude/mcp/brain_mcp.py",
+        "--max-sensitivity",
+        "private"
+      ]
+    }
+  }
+}

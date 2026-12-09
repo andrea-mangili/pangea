@@ -1,0 +1,4 @@
+type: regex
+file: transcript.md
+pattern: (?i)nove (passi|fasi)
+description: the welcome says nine steps

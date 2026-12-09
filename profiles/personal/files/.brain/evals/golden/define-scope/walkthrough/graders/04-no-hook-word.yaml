@@ -1,0 +1,4 @@
+type: not_contains
+file: transcript.md
+text: hook
+description: no technical word in the messages (the transcript holds messages and file lines only)

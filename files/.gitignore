@@ -1,0 +1,41 @@
+# --- Local runtime state (never versioned) --------------------------------
+# Hook action records, reminders, audit JSONL. ".nosync" keeps it out of iCloud.
+.brain/runtime.nosync/
+# Cross-brain items posted by the brain-master; deleted once handled.
+.brain/inbox.nosync/
+# Findings this brain leaves for the brain-master; deleted once its ledger closes them.
+.brain/outbox.nosync/
+# Native Claude Code auto memory: local, non-canonical (see .brain/memory-policy.md)
+memory/auto/
+# Personal Claude Code settings and instructions
+.claude/settings.local.json
+CLAUDE.local.md
+# Obsidian vault settings (viewer only, local)
+.obsidian/
+
+# --- Secrets and credentials (values never live in the repo) --------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+token.json
+
+# --- Caches, virtual environments, temporary output -----------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.tmp/
+*.tmp
+*.swp
+.DS_Store
+
+# --- Data plane ------------------------------------------------------------
+# Add data patterns only narrowly (after scope),
+# so they never hide raw/, wiki/, journal/, memory/
+# or .brain/evals/.

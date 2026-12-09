@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "autoCompactWindow": 250000,
+  "env": {
+    "PIP_CERT": "/etc/ssl/cert.pem",
+    "PIP_USE_DEPRECATED": "legacy-certs"
+  },
+  "enabledMcpjsonServers": [
+    "brain"
+  ],
+  "permissions": {
+    "allow": [
+      "mcp__brain__*",
+      "Bash(python3 .claude/skills/llm-wiki/scripts/fetch_source.py *)",
+      "WebFetch(domain:code.claude.com)",
+      "Bash(python3 .claude/skills/brain-lint/scripts/brain_lint.py *)",
+      "Bash(python3 .claude/skills/llm-wiki/scripts/wiki_lint.py *)",
+      "Bash(python3 .claude/skills/brain-memory/scripts/memory_lint.py *)",
+      "Bash(python3 .claude/skills/daily-journal/scripts/journal_state.py status *)",
+      "Bash(python3 -m unittest discover -s .brain/evals/hooks *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(gh repo view *)",
+      "Bash(python3 .claude/skills/brain-lint/scripts/brain_check.py *)"
+    ],
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.key)",
+      "Read(//**/credentials.json)",
+      "Read(//**/token.json)",
+      "Read(~/.ssh/**)",
+      "Edit(./.brain/runtime.nosync/actions/**)",
+      "Read(./.brain/runtime.nosync/transcripts/**)",
+      "Edit(~/.claude/commands/**)",
+      "Edit(~/.claude/agents/**)",
+      "Read(~/.claude/projects/**)",
+      "Read(~/.claude/history.jsonl)",
+      "Read(~/.claude/shell-snapshots/**)",
+      "Read(~/.claude/file-history/**)",
+      "Read(~/.claude/session-env/**)",
+      "Read(~/.claude/ide/**)",
+      "Read(~/.claude/todos/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.claude.json)",
+      "Edit(~/.claude/CLAUDE.md)",
+      "Edit(~/.claude/skills/**)",
+      "Edit(~/.claude/hooks/**)"
+    ],
+    "ask": [
+      "Edit(~/.claude/settings.json)"
+    ]
+  },
+  "disableClaudeAiConnectors": true,
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-auto.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-auto.py\" || true",
+            "timeout": 40
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-context.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-context.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-rules.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-rules.py\" 1 || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-rules.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-rules.py\" 2 || true",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" || true",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "matcher": "auto|manual",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" || true",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "matcher": "auto|manual",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/compact-handoff.py\" || true",
+            "timeout": 75
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-trigger.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-trigger.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/approval-grant.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/approval-grant.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/action-audit.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/action-audit.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-title.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-title.py\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/diary-news.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/diary-news.py\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-write-guard.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/memory-write-guard.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/project-lessons.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/project-lessons.py\" || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Skill|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/action-audit.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/action-audit.py\" || true",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Skill|Agent|WebFetch|WebSearch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-guard.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-guard.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/nudge.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/nudge.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-checkpoint.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-checkpoint.py\" || true",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-guard.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/journal-guard.py\" || true",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" || true",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/transcript-archive.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/transcript-archive.py\" || true",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/capture.py\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/error-recall.py\" ] && python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/error-recall.py\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": [
+        "code.claude.com",
+        "www.anthropic.com",
+        "claude.com",
+        "agentskills.io",
+        "support.claude.com",
+        "platform.claude.com",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org"
+      ],
+      "allowLocalBinding": true
+    },
+    "filesystem": {
+      "denyWrite": [
+        "./AGENTS.md",
+        "./CLAUDE.md",
+        "./.gitignore",
+        "./.brain/*.md",
+        "./.brain/capability-map.md",
+        "./.brain/config.md",
+        "./.brain/incidents.md",
+        "./.brain/learning.md",
+        "./.brain/local-rules.md",
+        "./.brain/memory-policy.md",
+        "./.brain/risk-profile.md",
+        "./.brain/schema.md",
+        "./.brain/scope.md",
+        "./.brain/source-registry.md",
+        "./.brain/system-registry.md",
+        "./.brain/contracts",
+        "./.brain/migrations",
+        "./memory/MEMORY.md",
+        "./memory/insights",
+        "./memory/log.md",
+        "./.claude/mcp",
+        "./.mcp.json",
+        "./.git/config",
+        "./.git/hooks"
+      ],
+      "allowRead": [
+        "/etc/ssl/cert.pem",
+        "/private/etc/ssl/cert.pem",
+        "/usr/local/etc/openssl@3/cert.pem",
+        "/usr/local/etc/openssl@4/cert.pem",
+        "/usr/local/etc/ca-certificates/cert.pem",
+        "/usr/local/Homebrew/Library/Homebrew/api/homebrew-1.pem",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+        "/opt/homebrew/etc/openssl@4/cert.pem",
+        "/opt/homebrew/etc/ca-certificates/cert.pem",
+        "/private/tmp/claude-501/**/.env",
+        "/private/tmp/claude-501/**/*.key"
+      ]
+    },
+    "excludedCommands": [
+      "git push",
+      "git push *",
+      "git fetch",
+      "git fetch *",
+      "python3 .claude/skills/daily-journal/scripts/journal_state.py *",
+      "python3 .claude/skills/daily-journal/scripts/brain_push.py *",
+      "python3 .claude/skills/brain-prune/scripts/prune_apply.py *",
+      "python3 .claude/skills/brain-lint/scripts/brain_move.py *",
+      "python3 .claude/skills/brain-lint/scripts/reorganise.py *",
+      "python3 .claude/hooks/_lib/git_sync.py now",
+      "python3 .claude/skills/deep-study/scripts/research_fetch.py *",
+      "gh repo view *"
+    ]
+  }
+}

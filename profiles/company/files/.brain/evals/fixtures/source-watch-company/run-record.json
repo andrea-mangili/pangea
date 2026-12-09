@@ -1,0 +1,24 @@
+{
+  "_fixture": "SYNTHETIC — company source-watch golden task; not a real run",
+  "watch_check": "0.2.0",
+  "week": "2099-W02",
+  "started_at": "2099-01-10T09:00:00+01:00",
+  "finished_at": "2099-01-10T09:02:00+01:00",
+  "previous_run": "reports/weekly/2099-W01.checks.json",
+  "budget": {"max_sources": 100, "checked": 11, "deferred": 0, "exceeded": false},
+  "counts": {"changed": 4, "unchanged": 5, "baseline": 1, "error": 1},
+  "record": "reports/weekly/2099-W02.checks.json",
+  "sources": [
+    {"id": "src-cc-changelog", "authority": "L1", "result": "changed", "since_last_run": "changed", "fingerprint_kind": "bytes", "new_copy": ".brain/evals/fixtures/source-watch-company/changelog-9.1.md", "new_versions": ["9.1.0"]},
+    {"id": "src-claude-design-help", "authority": "L1", "result": "changed", "since_last_run": "changed", "fingerprint_kind": "text", "diff": ".brain/evals/fixtures/source-watch-company/claude-design-help.diff"},
+    {"id": "src-cc-chrome", "authority": "L1", "result": "changed", "since_last_run": "changed", "fingerprint_kind": "bytes", "diff": ".brain/evals/fixtures/source-watch-company/chrome.diff"},
+    {"id": "src-cc-artifacts", "authority": "L1", "result": "changed", "since_last_run": "same", "fingerprint_kind": "bytes"},
+    {"id": "src-cc-skills", "authority": "L1", "result": "unchanged", "since_last_run": "same"},
+    {"id": "src-cc-sandboxing", "authority": "L1", "result": "error", "reason": "HTTP 503", "attempts": 3},
+    {"id": "src-cc-best-practices", "authority": "L1", "result": "unchanged", "since_last_run": "same"},
+    {"id": "src-cc-settings", "authority": "L1", "result": "unchanged", "since_last_run": "same"},
+    {"id": "src-cc-permissions", "authority": "L1", "result": "unchanged", "since_last_run": "same"},
+    {"id": "src-cc-hooks-guide", "authority": "L1", "result": "unchanged", "since_last_run": "same"},
+    {"id": "src-frontend-design-blog", "authority": "L1", "result": "baseline", "since_last_run": "first", "fingerprint_kind": "text"}
+  ]
+}

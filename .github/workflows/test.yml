@@ -1,0 +1,33 @@
+name: install-and-test
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux only. Windows users run Pangea in Ubuntu on WSL2 (docs/windows.md), which this
+        # job covers. macOS is tested on the master before every release; it returns here when
+        # the repository is public (private-repo macOS runners never started, 2026-11-04).
+        os: [ubuntu-latest]
+        python: ['3.10', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Configure git identity
+        run: |
+          git config --global user.name "pangea-ci"
+          git config --global user.email "ci@example.invalid"
+      - name: Manifest check
+        run: python install.py --check
+      - name: Fresh install (personal profile) with tests and lint
+        run: python install.py --target "${{ runner.temp }}/brain" --owner Tester --brain-name ci-brain --profile personal

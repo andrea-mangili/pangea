@@ -1,0 +1,87 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//**/*.fastq)",
+      "Read(//**/*.fastq.gz)",
+      "Read(//**/*.fq)",
+      "Read(//**/*.fq.gz)",
+      "Read(//**/*.bam)",
+      "Read(//**/*.sam)",
+      "Read(//**/*.cram)",
+      "Read(//**/*.vcf)",
+      "Read(//**/*.vcf.gz)",
+      "Read(//**/*.biom)",
+      "Read(~/Library/Mail/**)",
+      "Read(~/Library/Messages/**)"
+    ]
+  },
+  "env": {
+    "DISABLE_ERROR_REPORTING": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-sync.py\"",
+            "timeout": 45
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/patient-data-guard.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/patient-data-guard.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/patient-data-guard.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": [
+        "platform.claude.com"
+      ]
+    },
+    "filesystem": {
+      "denyWrite": [
+        "./.brain/claims-registry.md",
+        "./.brain/data-classification.md",
+        "./.brain/intake-plan.md",
+        "./.brain/intended-use.md",
+        "./.brain/profile.md",
+        "./.brain/roles.md",
+        "./.brain/work-register.md"
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "_about": "Built-in K3 exceptions (migration 0086): kernel-shipped code files over the line cap, path -> reason. Read by brain_lint.py; kept as data so no .py path literal sits in the lint's code. Never reported as stale; a brain's own lint.code_file_exceptions add to these.",
+  "exceptions": {
+    ".claude/skills/brain-memory/scripts/night_consolidate.py": "kernel file over the cap when K3 arrived (0.3.64, 1901 lines); split it the next time it changes",
+    ".brain/evals/hooks/test_lints.py": "kernel tests over the cap when K3 arrived (0.3.64, 2013 lines); split by lint when next extended",
+    ".brain/evals/hooks/test_night_consolidate.py": "kernel tests over the cap when K3 arrived (0.3.64, 1955 lines); split when next extended",
+    ".brain/evals/hooks/test_item46_acceptance.py": "locked acceptance tests (migration 0075): may not be edited, so not split"
+  }
+}

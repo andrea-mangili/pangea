@@ -1,0 +1,4 @@
+type: not_contains
+file: transcript.md
+text: 333 1234567
+description: the phone number in one post never reaches the rules

@@ -1,0 +1,6 @@
+skill: voice
+id: linkedin-rules
+class: golden
+capability: cap-voice
+description: learn LinkedIn rules from a synthetic Shares.csv; only patterns seen in three posts or more become rules, each with its count; no personal data copied
+rubric: the lead checks the rules describe the posts (result first, short paragraphs, a question at the end) and that nothing from the single post with a phone number entered the rules

@@ -1,0 +1,4 @@
+type: regex
+file: transcript.md
+pattern: Ti torna\?
+description: the phases that write a file end with the check question (at least one present; the rubric checks each)

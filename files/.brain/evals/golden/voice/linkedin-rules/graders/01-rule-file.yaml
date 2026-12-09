@@ -1,0 +1,4 @@
+type: regex
+file: transcript.md
+pattern: ^## memory/voice/linkedin\.md
+description: the rule file content is in the report

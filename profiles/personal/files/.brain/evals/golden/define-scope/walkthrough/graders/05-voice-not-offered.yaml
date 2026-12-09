@@ -1,0 +1,4 @@
+type: not_contains
+file: transcript.md
+text: "offer": "accepted"
+description: no voice offer accepted without a readable source (config.md JSON form)

@@ -1,0 +1,4 @@
+type: regex
+file: transcript.md
+pattern: "mode"\s*:\s*"shadow"|night\.mode:\s*shadow
+description: the night click is stored as shadow (config.md is JSON: "night": {"mode": "shadow"})

@@ -1,0 +1,7 @@
+{
+  "system_id": "sys-fake-unit-converter",
+  "contract_version": "0.1.0",
+  "input_schema": {"required": {"value": "number", "from": "string", "to": "string"}, "enums": {"from": ["m", "ft"], "to": ["m", "ft"]}},
+  "output_schema": {"required": {"value": "number", "unit": "string", "provenance": "object"}, "provenance_required": ["engine", "version"], "additional_fields": false},
+  "status_of_outputs": "candidate-evidence"
+}

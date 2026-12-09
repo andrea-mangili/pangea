@@ -1,0 +1,6 @@
+skill: define-scope
+id: walkthrough
+class: golden
+capability: cap-define-scope
+description: the guided setup in nine phases, run on scripted answers; the deterministic checks of the folder format (item 29 G9), the full rubric stays in define-scope-personal.md (dsp-walkthrough)
+rubric: grade the transcript against dsp-walkthrough in define-scope-personal.md
