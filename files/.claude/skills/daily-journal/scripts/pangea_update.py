@@ -132,13 +132,18 @@ def read_conf(root: Path) -> dict:
     return conf if isinstance(conf, dict) else {}
 
 
-def tag_oid(repo: Path, tag: str, env=None) -> str | None:
+def tag_oid(repo: Path, tag: str, env=None, kept: bool = False) -> str | None:
     """The object id `refs/tags/<tag>` points to now, or None. Callers pin it once and pass
     it to tag_trusted, urgent_reason and extract, so a fetch by a concurrent run cannot
-    swap the tag between the signature check and the read (code review 0.3.64 item 18)."""
-    p = git(repo, "rev-parse", "--verify", "-q", f"refs/tags/{tag}", env=env, check=False)
-    oid = p.stdout.decode().strip()
-    return oid if p.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", oid) else None
+    swap the tag between the signature check and the read (code review 0.3.64 item 18).
+    kept: a merge base may also come from a tag the remote deleted (KEPT_REFS); a release
+    to apply never does, so a withdrawn release is never installed."""
+    for ref in (f"refs/tags/{tag}",) + ((KEPT_REFS + tag,) if kept else ()):
+        p = git(repo, "rev-parse", "--verify", "-q", ref, env=env, check=False)
+        oid = p.stdout.decode().strip()
+        if p.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", oid):
+            return oid
+    return None
 
 
 def tag_trusted(root: Path, repo: Path, tag: str, env=None, oid: str | None = None) -> bool:
@@ -269,6 +274,165 @@ def merge3(ours: bytes, base: bytes, theirs: bytes, tmp: Path, env=None) -> tupl
     p = subprocess.run(["git", "merge-file", "-p", "ours", "base", "theirs"], cwd=str(d), env=env,
                        capture_output=True)
     return p.stdout, p.returncode == 0
+
+
+# Structural merge of JSON kernel files (0.3.68, R2): when the text merge does not settle a JSON
+# file or the settings block of config.md, the parsed values are merged, so a brain whose owner and
+# kernel both added settings never blocks on them ({{OWNER}}, 2026-12-10).
+SECURITY_KEYS = frozenset({"deny", "denyWrite", "denyRead", "ask"})
+CONFIG_REL = ".brain/config.md"
+
+
+def _canon(x) -> str:
+    return json.dumps(x, sort_keys=True, ensure_ascii=False)
+
+
+def _guard_entry(item) -> bool:
+    """A hooks entry that runs a guard script: never dropped by a merge."""
+    if not isinstance(item, dict):
+        return False
+    hooks = item.get("hooks")
+    cmds = [h.get("command") for h in hooks if isinstance(h, dict)] if isinstance(hooks, list) else []
+    cmds.append(item.get("command"))
+    return any(isinstance(c, str) and "guard" in c for c in cmds)
+
+
+def _jmerge(o, b, k, path: tuple, settled: list):
+    """Three-way merge of parsed JSON values: owner o, base b (_Missing: neither side had it), kernel k."""
+    if b is _Missing and isinstance(o, dict) and isinstance(k, dict):
+        b = {}
+    if b is _Missing and isinstance(o, list) and isinstance(k, list):
+        b = []
+    if isinstance(o, dict) and isinstance(k, dict) and isinstance(b, dict):
+        out = {}
+        for key, ov in o.items():
+            if key in k:
+                out[key] = _jmerge(ov, b.get(key, _Missing), k[key], path + (key,), settled)
+            elif key not in b:  # the owner's own key
+                out[key] = ov
+            elif _canon(ov) != _canon(b[key]) or _guards(ov, path + (key,)):
+                out[key] = ov  # the kernel dropped it, but the owner changed it, or it guards the brain
+        for key, kv in k.items():
+            if key not in o and key not in b:  # new in the release; a key the owner removed stays removed
+                out[key] = kv
+        return out
+    if isinstance(o, list) and isinstance(k, list) and isinstance(b, list):
+        secure = bool(path) and path[-1] in SECURITY_KEYS
+        in_hooks = "hooks" in path
+        groups = _hook_groups(o, b, k) if in_hooks else None
+        if groups is not None:
+            return _merge_groups(*groups, path, settled)
+        bset, kset = {_canon(x) for x in b}, {_canon(x) for x in k}
+        out, seen = [], set()
+        for x in o:  # the owner's items in the owner's order, minus what the kernel removed (never a guard)
+            c = _canon(x)
+            if (c in kset or c not in bset or secure or (in_hooks and _guard_entry(x))) and c not in seen:
+                out.append(x)
+                seen.add(c)
+        for x in k:  # then what the kernel added; an item the owner removed stays removed
+            c = _canon(x)
+            if c not in bset and c not in seen:
+                out.append(x)
+                seen.add(c)
+        return out
+    co, ck = _canon(o), _canon(k)
+    cb = None if b is _Missing else _canon(b)
+    if co == cb:
+        return k
+    if ck != co and ck != cb:  # both changed it: the owner's value stands, reported
+        settled.append({"path": ".".join(map(str, path)), "owner": o, "kernel": k})
+    return o
+
+
+_Missing = object()
+
+
+def _hook_groups(*lists):
+    """Each list as {matcher: group} when every item is a hook group (a dict with a `hooks` list) and
+    no matcher repeats in a list; else None. Groups are then merged by matcher, so a group both sides
+    extended is merged once, never kept twice (code review round 2: journal-trigger ran twice)."""
+    out = []
+    for items in lists:
+        d = {}
+        for x in items:
+            if not (isinstance(x, dict) and isinstance(x.get("hooks"), list)):
+                return None
+            m = x.get("matcher", "")
+            if not isinstance(m, str) or m in d:
+                return None
+            d[m] = x
+        out.append(d)
+    return out
+
+
+def _merge_groups(o: dict, b: dict, k: dict, path: tuple, settled: list) -> list:
+    """Hook groups by matcher, with the dict rules of _jmerge: the owner's order first, then groups
+    the kernel added; a group the owner removed stays removed; one the kernel removed goes unless
+    the owner changed it or it holds a guard."""
+    out = []
+    for m, og in o.items():
+        if m in k:
+            out.append(_jmerge(og, b.get(m, _Missing), k[m], path, settled))
+        elif m not in b or _canon(og) != _canon(b[m]) or _guards(og, path):
+            out.append(og)
+    out.extend(kg for m, kg in k.items() if m not in o and m not in b)
+    return out
+
+
+def _guards(value, path: tuple) -> bool:
+    """The value holds a security list item or a guard hook entry anywhere inside: a key the kernel
+    dropped is kept when it does (the brain's protections never go with a parent key)."""
+    if path and path[-1] in SECURITY_KEYS and value not in ([], {}, None, ""):
+        return True
+    if "hooks" in path and _guard_entry(value):
+        return True
+    if isinstance(value, dict):
+        return any(_guards(v, path + (k,)) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_guards(v, path) for v in value)
+    return False
+
+
+def _indent_of(text: str) -> int:
+    m = re.search(r'^[\[{]\n( +)\S', text)
+    return len(m.group(1)) if m else 2
+
+
+def _dump(obj, indent: int) -> str:
+    return json.dumps(obj, indent=indent, ensure_ascii=False)
+
+
+def merge_structural(rel: str, ours: bytes, base: bytes, theirs: bytes, tmp: Path, env=None):
+    """(merged bytes, settled list) for a JSON kernel file or config.md's settings block, or None
+    when a side does not parse (or, in config.md, the prose around the block does not merge)."""
+    try:
+        o, b, k = (x.decode("utf-8") for x in (ours, base, theirs))
+    except UnicodeDecodeError:
+        return None
+    settled = []
+    try:
+        if rel.endswith(".json"):
+            merged = _jmerge(json.loads(o), json.loads(b), json.loads(k), (), settled)
+            return (_dump(merged, _indent_of(k)) + "\n").encode("utf-8"), settled
+        if rel != CONFIG_REL:
+            return None
+        ms = [CONFIG_BLOCK_RE.search(x) for x in (o, b, k)]
+        if not all(ms):
+            return None
+        vals = [json.loads(m.group(1)) for m in ms]
+    except ValueError:
+        return None
+    mark = "\x00PANGEA-CONFIG-BLOCK\x00"
+    prose = [x[:m.start(1)] + mark + x[m.end(1):] for x, m in zip((o, b, k), ms)]
+    if prose[0] == prose[1] or prose[0] == prose[2]:
+        text = prose[2]
+    elif prose[2] == prose[1]:
+        text = prose[0]
+    else:  # both edited the prose: a conflict, as before (R2)
+        return None
+    merged = _jmerge(vals[0], vals[1], vals[2], (), settled)
+    block = _dump(merged, _indent_of(ms[2].group(1) + "\n"))
+    return text.replace(mark, block).encode("utf-8"), settled
 
 
 def code_of(rel: str, data: bytes):
@@ -449,9 +613,18 @@ def failing_tests(tree: Path, env=None) -> set | None:
 
 # journal -----------------------------------------------------------------
 def journal_line(root: Path, conf: dict, today: dt.date, line: str) -> bool:
-    """Insert one line at the end of the ## Log section of today's page, if it exists."""
+    """Insert one line at the end of the ## Log section of today's page, if it exists. Best effort:
+    a page this process cannot read or write (a sandboxed session) is skipped, never raised, since
+    last.json and log.jsonl already hold the run (0.3.68: work-brain, 2026-12-10)."""
     base = (conf.get("paths") or {}).get("journal", "journal")
     page = root / base / f"{today:%Y}" / f"{today:%m}" / f"{today.isoformat()}.md"
+    try:
+        return _journal_line(page, line)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _journal_line(page: Path, line: str) -> bool:
     if not page.is_file():
         return False
     text = page.read_text(encoding="utf-8")
@@ -516,7 +689,8 @@ def _run(root, conf, pconf, state_dir, now, today, force, env) -> dict:
         state_p.write_text(json.dumps(state) + "\n", encoding="utf-8")
 
     r = {"result": "failed", "from": None, "to": None, "urgent": None, "added": [], "updated": [], "merged": [],
-         "removed": [], "kept": [], "conflicts": [], "rejected": [], "commit": None, "reason": ""}
+         "removed": [], "kept": [], "conflicts": [], "rejected": [], "commit": None, "reason": "",
+         "settled": [], "replaced": [], "release_failures": []}
     tmp = Path(tempfile.mkdtemp(prefix="pangea-"))
     try:
         klock = json.loads((root / LOCK).read_text(encoding="utf-8"))
@@ -565,13 +739,33 @@ def upgrade_steps(root: Path, env=None) -> dict | None:
         return {"failed": [{"id": "?", "why": f"{type(exc).__name__}: {exc}"[:300]}]}
 
 
+KEPT_REFS = "refs/pangea-kept/"
+
+
+def _keep_tags(repo: Path, env=None) -> None:
+    """Copy every release tag of the cache to KEPT_REFS (best effort). refs/tags follows the remote,
+    so a deleted (withdrawn) release is never applied; the kept copy stays as a merge base
+    (0.3.68 R1: after the 0.3.65 history reset brains had no merge base left)."""
+    rows = git(repo, "for-each-ref", "--format=%(objectname) %(refname:strip=2)", "refs/tags/",
+               env=env, check=False).stdout.decode("utf-8", "replace").split("\n")
+    cmds = "".join(f"update {KEPT_REFS}{name} {oid}\n" for oid, _, name in (x.partition(" ") for x in rows)
+                   if RELEASE_RE.fullmatch(name) and re.fullmatch(r"[0-9a-f]{40,64}", oid))
+    if cmds:
+        subprocess.run(["git", *GIT_SAFE, "update-ref", "--stdin"], cwd=str(repo), env=env, capture_output=True,
+                       input=cmds.encode("utf-8"), timeout=60)
+
+
 def fetch_releases(root: Path, url: str, env=None) -> Path:
-    """The brain's bare copy of the Pangea repository, with every tag fetched."""
+    """The brain's bare copy of the Pangea repository. refs/tags mirrors the remote (a deleted tag
+    goes, a moved one is fetched again; trust is decided by tag_trusted); every release tag ever
+    seen is also kept under KEPT_REFS, read only as a merge base (0.3.68 R1, code review round 2)."""
     repo = root / RUNTIME / "repo.git"
     repo.parent.mkdir(parents=True, exist_ok=True)
     if not repo.is_dir():
         git(root, "clone", "--bare", "--quiet", url, str(repo), env=env, timeout=600)
+    _keep_tags(repo, env)  # before the prune: tags this cache had that the remote may have deleted
     git(repo, "fetch", "--quiet", "--force", "--prune", url, "+refs/tags/*:refs/tags/*", env=env, timeout=600)
+    _keep_tags(repo, env)
     return repo
 
 
@@ -614,11 +808,68 @@ def _update(root, conf, pconf, klock, now, tmp, env, r, applied=frozenset(), urg
     inst = load_installer(rel_new)
     profile = klock.get("profile")
     return _apply_render(root, klock, inst, repo, tag, tmp, env, r, profile, profile,
-                         f"kernel: Pangea {klock['version']} → {new_version} (auto-update)", f"pangea-before-{tag}")
+                         f"kernel: Pangea {klock['version']} → {new_version} (auto-update)", f"pangea-before-{tag}",
+                         stamp=now.date())
+
+
+REPLACE_SUFFIXES = (".py", ".sh")
+NEVER_REPLACED = ("journal/", "raw/", "memory/", "wiki/")
+REPLACE_SEARCH_MAX = 4  # above this, every candidate is replaced at once (each try is a full suite run)
+
+
+def ignored_paths(root: Path, rels, env=None) -> set:
+    """The paths among `rels` the brain's own .gitignore excludes. A git error raises (the update then
+    fails and writes nothing), never reads as "none ignored"."""
+    rels = list(rels)
+    if not rels:
+        return set()
+    safe = [x for x in GIT_SAFE if x != "--literal-pathspecs"]  # check-ignore refuses pathspec magic
+    p = subprocess.run(["git", *safe, "check-ignore", "-z", "--stdin"], cwd=str(root), env=env,
+                       capture_output=True, input="\0".join(rels).encode("utf-8"), timeout=60)
+    if p.returncode not in (0, 1):  # 1: none of them is ignored
+        raise RuntimeError(f"git check-ignore: {p.stderr.decode('utf-8', 'replace').strip()[:300]}")
+    return {x for x in p.stdout.decode("utf-8", "replace").split("\0") if x}
+
+
+# CI decides what may merge; hooks are the enforcement layer (guards, redaction, their shared _lib).
+NEVER_REPLACED_DIRS = (".github/", ".claude/hooks/")
+# Security boundaries (REVIEW.md "Always high risk", plus the push pre-checks that scan for secrets): an
+# owner's stricter version is never loosened by R4, whatever its tests say.
+SECURITY_NAME_PARTS = ("guard", "secret", "approval", "redact", "sandbox", "permission", "codex_box", "signer",
+                       "brain_push")
+# Code elsewhere that handles secrets or redaction (fetch and audit scripts redact what they print), found by
+# its text on either side, since a name list misses it.
+SECURITY_TEXT_RE = re.compile(r"redact|secret|credential", re.IGNORECASE)
+
+
+def security_text(data) -> bool:
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", "replace")
+    return bool(data) and SECURITY_TEXT_RE.search(data) is not None
+
+
+def replaceable(rel: str) -> bool:
+    """A kernel code file R4 may set to the release's text when the owner's version breaks the tests.
+    Never the owner's rules, settings or prose, nor anything under the user's data folders, nor a
+    hook or a security module (an owner's stricter protection must never be loosened by an update;
+    code review round 2: secret_patterns.py, approvals.py, codex_box.py)."""
+    name = Path(rel).name.lower()
+    return (rel.endswith(REPLACE_SUFFIXES) and not rel.startswith(NEVER_REPLACED + NEVER_REPLACED_DIRS)
+            and not any(part in name for part in SECURITY_NAME_PARTS))
+
+
+def local_copy(root: Path, rel: str, stamp: dt.date, taken) -> str:
+    """`<file>.local-YYYYMMDD`, or -2, -3 ... when that name exists or is already planned."""
+    first = f"{rel}.local-{stamp:%Y%m%d}"
+    name, n = first, 1
+    while name in taken or (root / name).exists() or (root / name).is_symlink():
+        n += 1
+        name = f"{first}-{n}"
+    return name
 
 
 def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_profile, msg, restore_tag,
-                  all_or_nothing=False) -> dict:
+                  all_or_nothing=False, stamp: dt.date | None = None) -> dict:
     """Bring the brain's kernel files to what release `tag` renders with `new_profile`.
 
     Owner edits merge against what the lock's text was rendered with: `old_profile`
@@ -642,7 +893,7 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
         v = held.get(rel, klock["version"])
         if v not in bases:
             bases[v] = None
-            boid = tag_oid(repo, f"v{v}", env)
+            boid = tag_oid(repo, f"v{v}", env, kept=True)
             if boid and tag_trusted(root, repo, f"v{v}", env, boid):
                 try:  # a base release that cannot render (pre-Pangea installer): no merge, a conflict
                     old = load_installer(extract(repo, boid, tmp / f"base-{v}", env))
@@ -663,6 +914,7 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
     locked = klock["files"]
     files = {}  # new lock rows
     changes = {}  # rel -> bytes, or None to delete
+    gone = []  # (rel, release text): locked kernel files missing from the brain
     for rel, data in sorted(new_files.items()):
         p = root / rel
         if inst.is_seed(rel):
@@ -684,6 +936,8 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
             if rel not in locked:  # never deleted by the owner: a new kernel file
                 changes[rel] = data
                 r["added"].append(rel)
+            elif not p.is_symlink():
+                gone.append((rel, data))
             continue
         ours = p.read_bytes()
         if ours == data:
@@ -698,6 +952,11 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
             continue
         base = base_text(rel)
         merged, clean = merge3(ours, base, data, tmp, env) if base is not None else (b"", False)
+        if not clean and base is not None:
+            got = merge_structural(rel, ours, base, data, tmp, env)
+            if got is not None:
+                merged, clean = got[0], True
+                r.setdefault("settled", []).extend({"file": rel, **x} for x in got[1])
         if clean:
             changes[rel] = merged
             files[rel] = sha(data)
@@ -713,6 +972,12 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
             if rel in locked:
                 files[rel] = locked[rel]
                 held.setdefault(rel, klock["version"])
+    # A locked kernel file missing here but excluded by the brain's .gitignore was never committed
+    # (an earlier update wrote it on another clone): git cannot have recorded an owner deletion, so it
+    # comes back (code review round 2: a registered hook missing on a fresh clone).
+    for rel in sorted(ignored_paths(root, [x for x, _ in gone], env)):
+        changes[rel] = dict(gone)[rel]
+        r["added"].append(rel)
     for rel in sorted(set(locked) - set(new_files)):
         p = root / rel
         held.pop(rel, None)
@@ -726,47 +991,115 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
     if all_or_nothing and r["conflicts"]:
         return {"result": "failed", "reason": "local edits that do not merge (commit, or settle them first): "
                                               + ", ".join(r["conflicts"][:10])}
-    new_lock = {"version": new_version, "profile": profile, "values": values,
-                "seed": sorted(x for x in new_files if inst.is_seed(x)), "files": files}
-    if held:
-        new_lock["held"] = dict(sorted(held.items()))
-    lock_bytes = (json.dumps(new_lock, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
-    # a deletion needs its folder; the check runs in a git worktree (.git/worktrees)
-    blocked = [rel for rel in sorted(changes) + [LOCK, ".git/worktrees"]
-               if not writable(root / rel if changes.get(rel) is not None or rel not in changes
-                               else (root / rel).parent)]
-    if blocked:  # a sandboxed Bash session (bubblewrap) mounts .claude/ read-only: nothing half-applied
-        raise Deferred(f"cannot write {', '.join(blocked[:5])} from this process (a sandboxed session); "
-                       "run it again from an unsandboxed session or terminal")
+    seeds = sorted(x for x in new_files if inst.is_seed(x))
+
+    def lock_of(rows, held_rows):
+        new_lock = {"version": new_version, "profile": profile, "values": values, "seed": seeds, "files": rows}
+        if held_rows:
+            new_lock["held"] = dict(sorted(held_rows.items()))
+        return (json.dumps(new_lock, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+
+    lock_bytes = lock_of(files, held)
+
+    def check_writable(chg):
+        # a deletion needs its folder; the check runs in a git worktree (.git/worktrees)
+        blocked = [rel for rel in sorted(chg) + [LOCK, ".git/worktrees"]
+                   if not writable(root / rel if chg.get(rel) is not None or rel not in chg
+                                   else (root / rel).parent)]
+        if blocked:  # a sandboxed Bash session (bubblewrap) mounts .claude/ read-only: nothing half-applied
+            raise Deferred(f"cannot write {', '.join(blocked[:5])} from this process (a sandboxed session); "
+                           "run it again from an unsandboxed session or terminal")
+
+    check_writable(changes)
     snap = snapshot(root, list(changes) + [LOCK])  # what the decisions above were based on
+    owned = snapshot(root, r["conflicts"])  # the owner's held files, which R4 may replace (restored only then)
+    stamp = stamp or dt.date.today()
 
     # verify in a worktree of HEAD with the changes applied
     wt = tmp / "wt"
     git(root, "worktree", "add", "--detach", "-q", str(wt), "HEAD", env=env)
     try:
-        write_changes(wt, changes, lock_bytes)
-        new_fail = failing_tests(wt, env)
+        def failing_with(chg, lb):
+            git(wt, "reset", "-q", "--hard", "HEAD", env=env)
+            git(wt, "clean", "-fdq", env=env)
+            if chg is not None:
+                write_changes(wt, chg, lb)
+            return failing_tests(wt, env) or set()
+
+        new_fail = failing_with(changes, lock_bytes)
         if new_fail:
-            git(wt, "checkout", "-q", "--", ".", env=env)
-            for rel in r["added"]:
-                (wt / rel).unlink(missing_ok=True)
-            for rel in r["removed"]:
-                git(wt, "checkout", "-q", "HEAD", "--", rel, env=env)
-            old_fail = failing_tests(wt, env) or set()
+            old_fail = failing_with(None, None)
             # a ("suite", ...) key names no test (no test ran, a bare exit): no verdict, so never "not worse" (S9)
             worse = sorted(k for k in new_fail if k not in old_fail or k[0] == "suite")
             if worse:
-                names = ", ".join(d if n == "suite" else n for n, d in worse[:5])
-                held_back = ", ".join(r["conflicts"][:5])
-                return {"result": "failed", "reason": (f"local edits kept the old version of {held_back}; "
-                                                       if held_back else "") + f"tests fail with {tag}: {names}"}
+                # R3: tests that also fail with every kernel file at the release's text (seeds and the
+                # owner's data as in the brain) are the release's own failures and do not block
+                pure = dict(changes)
+                pure.update((rel, data) for rel, data in new_files.items() if not inst.is_seed(rel))
+                excused = {k for k in failing_with(pure, lock_bytes) if k[0] != "suite"}
+
+                def bad(fails):
+                    return sorted(k for k in fails if k[0] == "suite" or (k not in old_fail and k not in excused))
+
+                final_fail = new_fail
+                if bad(new_fail):
+                    # R4: owner code files (merged or held) that break the tests give way to the release's
+                    # text; the owner's version is kept beside it. Never rules, settings, prose or user data.
+                    # Not in a profile switch (all_or_nothing), whose contract has no replacements.
+                    known = {**owned, **snap}
+                    cands = [] if all_or_nothing else [
+                        rel for rel in sorted(set(r["merged"]) | set(r["conflicts"]))
+                        if replaceable(rel) and rel in new_files and not inst.is_seed(rel)
+                        and rel not in dirty and known.get(rel) is not None
+                        and not security_text(known[rel][0]) and not security_text(new_files[rel])]
+
+                    def trial(sel):
+                        chg, rows, hl = dict(changes), dict(files), dict(held)
+                        for rel in sel:
+                            chg[rel] = new_files[rel]
+                            chg[local_copy(root, rel, stamp, chg)] = known[rel][0]
+                            rows[rel] = sha(new_files[rel])
+                            hl.pop(rel, None)
+                        return chg, rows, hl
+
+                    def fails_of(sel):
+                        chg, rows, hl = trial(sel)
+                        return failing_with(chg, lock_of(rows, hl))
+
+                    sel = list(cands)
+                    fails = fails_of(sel) if sel else new_fail
+                    if not sel or bad(fails):
+                        names = ", ".join(d if n == "suite" else n for n, d in bad(new_fail)[:5])
+                        held_back = ", ".join(r["conflicts"][:5])
+                        return {"result": "failed", "reason": (f"local edits kept the old version of {held_back}; "
+                                                               if held_back else "") + f"tests fail with {tag}: {names}"}
+                    if len(cands) <= REPLACE_SEARCH_MAX:  # replace only what the tests need
+                        for rel in cands:
+                            rest = [x for x in sel if x != rel]
+                            if rest:
+                                f = fails_of(rest)
+                                if not bad(f):
+                                    sel, fails = rest, f
+                    changes, files, held = trial(sel)
+                    check_writable(changes)
+                    lock_bytes = lock_of(files, held)
+                    for rel in sel:
+                        for k in ("merged", "conflicts"):
+                            if rel in r[k]:
+                                r[k].remove(rel)
+                    r.setdefault("replaced", []).extend(sel)
+                    snap.update((rel, known.get(rel)) for rel in changes if rel not in snap)  # replaced; new copies: None
+                    final_fail = fails
+                r["release_failures"] = sorted(f"{n} ({d})" for n, d in final_fail
+                                               if (n, d) in excused and (n, d) not in old_fail)
     finally:
         git(root, "worktree", "remove", "--force", str(wt), env=env, check=False)
         git(root, "worktree", "prune", env=env, check=False)
 
     # apply, one git writer at a time (brain_push holds the same lock)
     paths = sorted(changes) + [LOCK]
-    body = "; ".join(f"{k}: {', '.join(r[k])}" for k in ("added", "merged", "removed", "kept", "conflicts") if r[k])
+    body = "; ".join(f"{k}: {', '.join(r[k])}" for k in
+                     ("added", "merged", "replaced", "removed", "kept", "conflicts", "release_failures") if r.get(k))
     try:
         info = lock.acquire(lock.locks_dir(root), "git", owner=f"pangea-update-{os.getpid()}", pid_bound=True)
     except lock.LockHeld as exc:
@@ -778,11 +1111,19 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
         moved = sorted(rel for rel in paths if rel in now_dirty or read_path(root / rel) != snap[rel])
         if moved:
             raise Deferred(f"edited while the update was checked: {', '.join(moved[:5])}")
+        # A new kernel file the brain's own .gitignore excludes (work-brain ignored /.mcp.json, 2026-12-10):
+        # written, so it works here, but left out of the commit as the owner chose; listed under "ignored".
+        ignored = sorted(ignored_paths(root, paths, env) - {LOCK})
+        staged = [x for x in paths if x not in ignored]
+        if ignored:
+            r["ignored"] = ignored
+            body = "; ".join(x for x in (body, "ignored by the brain's .gitignore, written but not committed: "
+                                         + ", ".join(ignored)) if x)
         git(root, "tag", "-f", restore_tag, "HEAD", env=env)
         try:
             write_changes(root, changes, lock_bytes)
-            git(root, "add", "-A", "--", *paths, env=env)
-            git(root, "commit", "-q", "--only", "-m", msg, *(["-m", body] if body else []), "--", *paths,
+            git(root, "add", "-A", "--", *staged, env=env)
+            git(root, "commit", "-q", "--only", "-m", msg, *(["-m", body] if body else []), "--", *staged,
                 env=env)
         except BaseException:
             git(root, "reset", "-q", "--", *paths, env=env, check=False)

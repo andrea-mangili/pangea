@@ -1,9 +1,9 @@
 """The Pangea repository's history is reset (Pangea 0.3.65, before going public): main becomes
 one orphan commit and every old release tag is deleted on the remote. A brain already connected
-keeps its daily update: its bare copy drops the deleted tags (fetch --prune), takes the new
-signed tag although its commit shares no history with the old ones, and updates untouched
-kernel files. A file the owner changed is still 3-way merged: with its base release's tag gone,
-the base is the file's own text in the brain's git history whose sha256 is the one the kernel
+keeps its daily update: its bare copy drops the deleted tags from refs/tags but keeps a copy under
+refs/pangea-kept/ (Pangea 0.3.68 R1), read only as a merge base, and takes the new signed tag although its commit shares no history with the old ones, and updates untouched
+kernel files. A file the owner changed is still 3-way merged: with its base release's tag gone
+(a cache that never had it), the base is the file's own text in the brain's git history whose sha256 is the one the kernel
 lock records (Pangea 0.3.67); with no such text, it is kept and listed as a conflict.
 
 Run from the brain root:
@@ -25,6 +25,14 @@ from test_pangea_update import DOC_V1, GIT_ENV, PangeaBase, git, pu  # noqa: E40
 sha = pu.sha
 
 
+def forget_tags(brain, *tags):
+    """Remove release tags from the brain's cache, live and kept, so only the history can be the base."""
+    bare = brain / pu.RUNTIME / "repo.git"
+    for t in tags:
+        for ref in (f"refs/tags/{t}", pu.KEPT_REFS + t):
+            git(bare, "update-ref", "-d", ref)
+
+
 class HistoryResetTest(PangeaBase):
     def connected_brain_with_an_owner_edit(self):
         self.release("1.0.0", self.v1)
@@ -35,6 +43,10 @@ class HistoryResetTest(PangeaBase):
         bare = self.brain / pu.RUNTIME / "repo.git"
         self.assertIn("v1.0.0", git(bare, "tag", "-l"))
         return bare
+
+    def drop_cached_tag(self, *tags):
+        """A cache without the base tag (the remote deleted it before this brain kept it)."""
+        forget_tags(self.brain, *(tags or ("v1.0.0",)))
 
     def reset_history(self):
         """The remote as the publish leaves it: an orphan main, no old tag."""
@@ -63,10 +75,23 @@ class HistoryResetTest(PangeaBase):
         self.assertEqual(self.lock()["version"], "1.0.1")
         self.assertEqual(self.text(".claude/hooks/a.py"), "x = 2\n")
         self.assertEqual(r["conflicts"], [], r)
-        self.assertEqual(r["merged"], ["doc.md"], r)  # base found in the brain's own history
+        self.assertEqual(r["merged"], ["doc.md"], r)  # base from the kept copy of the deleted tag
         self.assertIn("line 1 (mine)", self.text("doc.md"))
         self.assertIn("line 10 (kernel)", self.text("doc.md"))
         self.assertEqual(git(bare, "tag", "-l").split(), ["v1.0.1"])  # the deleted tag is gone here too
+        self.assertTrue(pu.tag_oid(bare, "v1.0.0", tpu.GIT_ENV, kept=True))  # kept as a merge base (R1)
+
+    def test_update_after_reset_without_a_kept_tag_merges_from_history(self):
+        """A cache that never had the base tag (fresh clone, cloud session): the brain's history is the base."""
+        self.connected_brain_with_an_owner_edit()
+        self.reset_history()
+        self.drop_cached_tag()
+        self.new_release()
+        r = self.update(force=True)
+        self.assertEqual(r["result"], "updated", r)
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        self.assertIn("line 1 (mine)", self.text("doc.md"))
+        self.assertIn("line 10 (kernel)", self.text("doc.md"))
 
     def test_history_base_needs_the_hash_the_lock_records(self):
         """A text in the history that the lock does not vouch for is never used as a base."""
@@ -76,6 +101,7 @@ class HistoryResetTest(PangeaBase):
         (self.brain / ".brain/kernel-lock.json").write_text(json.dumps(lock, indent=1) + "\n", encoding="utf-8")
         self.commit_brain("lock edited")
         self.reset_history()
+        self.drop_cached_tag()
         self.new_release()
         r = self.update(force=True)
         self.assertEqual(r["result"], "updated", r)
@@ -90,6 +116,7 @@ class HistoryResetTest(PangeaBase):
                                            encoding="utf-8")
         self.commit_brain("second owner edit")
         self.reset_history()
+        self.drop_cached_tag()
         self.new_release()
         r = self.update(force=True)
         self.assertEqual(r["merged"], ["doc.md"], r)
@@ -182,7 +209,7 @@ class MergedBeforeResetTest(PangeaBase):
     """Code review 0.3.67: a merged file's release text is never committed; the base ref keeps it."""
     connected_brain_with_an_owner_edit = HistoryResetTest.connected_brain_with_an_owner_edit
     reset_history, finish_reset = HistoryResetTest.reset_history, HistoryResetTest.finish_reset
-    new_release = HistoryResetTest.new_release
+    new_release, drop_cached_tag = HistoryResetTest.new_release, HistoryResetTest.drop_cached_tag
 
     def test_base_found_past_a_commit_where_the_file_was_deleted(self):
         self.connected_brain_with_an_owner_edit()
@@ -193,6 +220,7 @@ class MergedBeforeResetTest(PangeaBase):
             encoding="utf-8")
         self.commit_brain("owner restores doc with a change")
         self.reset_history()
+        self.drop_cached_tag()
         self.new_release()
         r = self.update(force=True)
         self.assertEqual(r["merged"], ["doc.md"], r)
@@ -209,6 +237,7 @@ class MergedBeforeResetTest(PangeaBase):
         git(self.repo, "checkout", "-q", "--orphan", "fresh")
         for t in ("v1.0.0", "v1.0.1"):
             git(self.repo, "tag", "-d", t)
+        self.drop_cached_tag("v1.0.0", "v1.0.1")
         self.release("1.0.2", {**self.v1, "doc.md": DOC_V1.replace("line 5\n", "line 5 (k1)\n")
                                .replace("line 10\n", "line 10 (k2)\n")})
         self.finish_reset()
@@ -228,6 +257,7 @@ class MergedBeforeResetTest(PangeaBase):
         self.commit_brain("lock edited")
         pu.record_base(self.brain, {"doc.md": DOC_V1.encode()}, "decoy", GIT_ENV)
         self.reset_history()
+        self.drop_cached_tag()
         self.new_release()
         r = self.update(force=True)
         self.assertEqual(r["conflicts"], ["doc.md"], r)
@@ -248,6 +278,8 @@ class BaseRefTest(PangeaBase):
         self.assertEqual(self.connect()["result"], "connected")
         self.assertEqual(self.base_text_on_ref("doc.md"), DOC_V1)
         git(self.repo, "tag", "-d", "v1.0.0")  # the base tag goes away
+        if (self.brain / pu.RUNTIME / "repo.git").is_dir():
+            forget_tags(self.brain, "v1.0.0")  # and the cache never kept it: only refs/pangea/base has it
         self.release("1.0.1", {**self.v1, "doc.md": DOC_V1.replace("line 10\n", "line 10 (kernel)\n")})
         r = self.update(force=True)
         self.assertEqual(r["merged"], ["doc.md"], r)

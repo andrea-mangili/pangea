@@ -1648,6 +1648,8 @@ class TestFolderHierarchy(LintCase):
 
     def test_move_plan_runs_moves_in_order_and_stops_at_the_first_refusal(self):
         mv = SRC / ".claude/skills/brain-lint/scripts/brain_move.py"
+        # the copied brain's own moves log may hold the same moves (work-brain, 2026-12-10): start empty
+        self.f.w(".brain/moves.md", "# Moves\n")
         self.f.w("wiki/decisions/log.md", "x\n")
         self.f.w("wiki/decisions/d1.md", "x\n")
         self.f.w("wiki/concepts/c.md", "x\n")

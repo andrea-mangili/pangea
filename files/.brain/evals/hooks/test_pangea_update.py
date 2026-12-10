@@ -81,6 +81,12 @@ CONFIG = textwrap.dedent('''\
 DOC_V1 = "".join(f"line {i}\n" for i in range(1, 11))
 PASSING_TEST = "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
 FAILING_TEST = "import unittest\nclass T(unittest.TestCase):\n    def test_bad(self):\n        self.fail('x')\n"
+# Fails only with the owner's doc.md (an owner line carries "(mine)"): with the pure release texts
+# (Pangea 0.3.68 R3) it passes, so the failure is the owner's and still blocks the update.
+OWNER_TRIPS_TEST = ("import unittest\nfrom pathlib import Path\nclass T(unittest.TestCase):\n"
+                    "    def test_bad(self):\n"
+                    "        doc = Path(__file__).resolve().parents[3] / 'doc.md'\n"
+                    "        self.assertNotIn('(mine)', doc.read_text(encoding='utf-8'))\n")
 
 
 def git(cwd, *args):
@@ -363,10 +369,16 @@ class UrgentReleaseTest(PangeaBase):
         shutil.move(str(self.repo), str(self.tmp / "gone"))
         self.assertEqual(self.update()["result"], "skipped")
 
+    def owner_line(self):
+        """An owner edit that OWNER_TRIPS_TEST rejects: the failure is the owner's, not the release's."""
+        (self.brain / "doc.md").write_text(DOC_V1.replace("line 1\n", "line 1 (mine)\n"), encoding="utf-8")
+        self.commit_brain()
+
     def test_failed_urgent_release_is_not_retried_the_same_day(self):
         page = self.journal_page()
         self.assertEqual(self.update()["result"], "up-to-date")
-        self.urgent(files={**self.v1, **self.NEW, ".brain/evals/hooks/test_k.py": FAILING_TEST})
+        self.owner_line()
+        self.urgent(files={**self.v1, **self.NEW, ".brain/evals/hooks/test_k.py": OWNER_TRIPS_TEST})
         r = self.update()
         self.assertEqual(r["result"], "failed", r)
         self.assertEqual(self.update()["result"], "skipped")
@@ -374,7 +386,8 @@ class UrgentReleaseTest(PangeaBase):
 
     def test_newer_urgent_tag_after_a_failed_one_is_tried(self):
         self.assertEqual(self.update()["result"], "up-to-date")
-        self.urgent(files={**self.v1, **self.NEW, ".brain/evals/hooks/test_k.py": FAILING_TEST})
+        self.owner_line()
+        self.urgent(files={**self.v1, **self.NEW, ".brain/evals/hooks/test_k.py": OWNER_TRIPS_TEST})
         self.assertEqual(self.update()["result"], "failed")
         self.urgent("1.0.2")
         r = self.update()
@@ -517,7 +530,7 @@ class PangeaUpdateTest(PangeaBase):
         (self.brain / "doc.md").write_text(DOC_V1.replace("line 5\n", "line 5 (mine)\n"), encoding="utf-8")
         self.commit_brain()
         self.release("1.0.1", {**self.v1, "doc.md": DOC_V1.replace("line 5\n", "line 5 (kernel)\n"),
-                               ".brain/evals/hooks/test_k.py": FAILING_TEST})
+                               ".brain/evals/hooks/test_k.py": OWNER_TRIPS_TEST})
         r = self.update()
         self.assertEqual(r["result"], "failed", r)
         self.assertTrue(r["reason"].startswith("local edits kept the old version of doc.md; tests fail"), r)
@@ -525,7 +538,9 @@ class PangeaUpdateTest(PangeaBase):
     def test_failing_tests_without_conflicts_keep_the_plain_reason(self):
         self.release("1.0.0", self.v1)
         self.install()
-        self.release("1.0.1", {**self.v1, ".brain/evals/hooks/test_k.py": FAILING_TEST})
+        (self.brain / "doc.md").write_text(DOC_V1.replace("line 1\n", "line 1 (mine)\n"), encoding="utf-8")
+        self.commit_brain()
+        self.release("1.0.1", {**self.v1, ".brain/evals/hooks/test_k.py": OWNER_TRIPS_TEST})
         r = self.update()
         self.assertTrue(r["reason"].startswith("tests fail with v1.0.1"), r)
 
@@ -668,9 +683,11 @@ class PangeaUpdateTest(PangeaBase):
     def test_failing_tests_apply_nothing(self):
         self.release("1.0.0", self.v1)
         self.install()
+        (self.brain / "doc.md").write_text(DOC_V1.replace("line 1\n", "line 1 (mine)\n"), encoding="utf-8")
+        self.commit_brain()
         head = git(self.brain, "rev-parse", "HEAD")
         self.release("1.0.1", {**self.v1, ".claude/hooks/a.py": "x = 2\n",
-                               ".brain/evals/hooks/test_k.py": FAILING_TEST})
+                               ".brain/evals/hooks/test_k.py": OWNER_TRIPS_TEST})
         r = self.update()
         self.assertEqual(r["result"], "failed", r)
         self.assertIn("tests", r["reason"])
@@ -1388,10 +1405,13 @@ class ReprofileTest(PangeaBase):
         self.assertIn("skills/career.md", r["kept"])
 
     def test_failing_tests_with_the_new_profile_apply_nothing(self):
-        self.profiles["company"]["files"][".brain/evals/hooks/test_c.py"] = FAILING_TEST
+        self.profiles["company"]["files"][".brain/evals/hooks/test_c.py"] = OWNER_TRIPS_TEST
         git(self.repo, "tag", "-d", "v1.0.0")
         self.release("1.0.0", self.v1, install_text=PROFILE_INSTALL, profiles=self.profiles)
         self.install(profile="personal")
+        doc = self.text("doc.md").replace("line 1\n", "line 1 (mine)\n")
+        (self.brain / "doc.md").write_text(doc, encoding="utf-8")
+        self.commit_brain()
         head = git(self.brain, "rev-parse", "HEAD")
         r = self.reprofile("company")
         self.assertEqual(r["result"], "failed", r)
