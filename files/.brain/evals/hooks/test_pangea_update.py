@@ -282,8 +282,9 @@ class ReleaseSignatureTest(PangeaBase):
         git(self.repo, "tag", "-d", "v0.0.9")
         self.tag("v1.0.0", "swapped", key=None)
         r = self.update()
-        self.assertEqual(r["conflicts"], ["doc.md"], r)
         self.assertFalse((self.tmp / "RAN").exists())
+        self.assertEqual(r["merged"], ["doc.md"], r)  # base from the brain's own history (0.3.67)
+        self.assertIn("line 1 (mine)", self.text("doc.md"))
 
 
 class UrgentReleaseTest(PangeaBase):
@@ -861,7 +862,7 @@ class PangeaUpdateTest(PangeaBase):
         self.assertIn("line 10 (kernel)", self.text("doc.md"))
         self.assertNotIn("held", self.lock())
 
-    def test_missing_base_tag_is_a_conflict_not_a_crash(self):
+    def test_missing_base_tag_merges_from_the_brains_history(self):
         self.release("1.0.0", self.v1)
         self.install()
         (self.brain / "doc.md").write_text(DOC_V1.replace("line 1\n", "line 1 (mine)\n"), encoding="utf-8")
@@ -870,7 +871,10 @@ class PangeaUpdateTest(PangeaBase):
         self.release("1.0.1", {**self.v1, "doc.md": DOC_V1 + "line 11\n", ".claude/hooks/a.py": "x = 2\n"})
         r = self.update()
         self.assertEqual(r["result"], "updated", r)
-        self.assertEqual(r["conflicts"], ["doc.md"])
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        self.assertEqual(r["conflicts"], [], r)
+        self.assertTrue(self.text("doc.md").startswith("line 1 (mine)"))
+        self.assertIn("line 11", self.text("doc.md"))
         self.assertEqual(self.text(".claude/hooks/a.py"), "x = 2\n")
 
     def test_paths_with_spaces_and_unicode(self):

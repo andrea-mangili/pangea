@@ -48,7 +48,12 @@ file over 200 lines, or all of them over 25,000 bytes, or a
 
 `mutate.py` (same folder) is the mutation-tester agent's tool, not a lint:
 it plants bugs in the changed lines of a temp copy and lists the ones the
-tests miss. After a code change with tests, delegate to `mutation-tester`.
+tests miss. Delegate to `mutation-tester` after a code change that ships
+in the kernel export, or whose tests the same session wrote (no
+`test-author` run): there it catches gaps the review misses. On other
+changes the blind tests and the review already cover it (measured
+2026-12-09: 0 catches in about 10 runs after test-author; re-check after
+10 more, `projects/brain-system/prompt-audit-2026-12-09/mutation-tester-measure.md`).
 
 **Independent tests** (rb-203, rb-062, migration 0075). The session that
 writes code does not write the checks that judge it. For a code change in
@@ -69,7 +74,8 @@ hooks, scripts or the kit with more than a few lines of logic:
    `lock --relock --reason "<why>"`; never edit it by hand.
 6. `code_size_log.py report` (its JSON goes in the review prompt), then
    `code-reviewer` with the task id and the round number (it runs `verify`
-   and grades the rubric; round 3 is the cap), then `mutation-tester`.
+   and grades the rubric; round 3 is the cap), then `mutation-tester` when
+   the change ships in the kernel export.
    Before the commit, `code_size_log.py add` with the reviewer's `size:`
    line (migration 0079). `brain_lint` errors on any broken lock;
    `brain_push.py` refuses a code commit without a new size-log row.

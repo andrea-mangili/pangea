@@ -543,6 +543,9 @@ POLICIES = {
                         "bash": "mutate", "reads": "repo", "writes": "temp"},
     "test-author": {"tools": {"Read", "Grep", "Glob", "Write", "Edit"},
                     "reads": "committed", "writes": "temp"},
+    # grades a blinded copy of golden runs (evals-observability R9): the copy in a temp folder only,
+    # never the brain (the run key, the golden files, the lead's notes)
+    "golden-grader": {"tools": {"Read"}, "reads": "temp"},
 }
 # A brain's own agent with no guard of its own, to which the Pangea migration added Write and Edit for its
 # agent memory (0.3.60): `agent-guard.py <agent> --memory-only` keeps those writes in its memory directory and
@@ -1044,6 +1047,16 @@ def check_path(agent: str, policy: dict, tool: str, ti: dict, root: Path, cwd: s
     key = "file_path" if tool == "Read" else "path"
     fp = ti.get(key)
     blind = policy["reads"] == "blind"
+    if policy["reads"] == "temp":
+        if not isinstance(fp, str) or not fp:
+            return f"give an explicit {key} inside the blinded copy"
+        try:
+            p = resolve(fp, root, cwd)
+        except OSError:
+            return "path cannot be resolved"
+        if not in_temp(p) or p.is_relative_to(root.resolve()):
+            return "golden-grader reads only the blinded copy in a temp folder, never the brain"
+        return "secret-named files are never read" if SECRET_FILE_RE.search(p.as_posix()) else None
     if not isinstance(fp, str) or not fp:
         if not blind:
             fp = cwd or str(root)

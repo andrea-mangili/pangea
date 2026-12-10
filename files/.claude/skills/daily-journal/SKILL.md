@@ -70,11 +70,11 @@ push (the `git` lock) before refusing, so call it with the Bash tool's
 The journal-auto hook (SessionStart) creates today's page at the first
 session of the day and writes one action record (event=open, trigger_kind
 `journal-auto`) for that session, also when it only sealed a past day while
-today is open (xb-015). Run all five steps on it before answering {{OWNER}}'s
-first message, whatever that message is, even one that says to wait for
-a go (the recovery close and its commit too; {{OWNER}}, 2026-10-23): no greeting is needed, and
-journal-guard requests one continuation if the session stops with it
-unconsumed. "buongiorno" is an alias: it gives the full briefing on request
+today is open. Run all five steps on it before answering {{OWNER}}'s first
+message, whatever that message is, even one that says to wait for a go (the
+recovery close and its commit too), because the briefing is how he learns
+the brain's state: no greeting is needed, and journal-guard requests one
+continuation if the session stops with it unconsumed. "buongiorno" is an alias: it gives the full briefing on request
 through its own record; one run consumes and completes both records. If
 today's briefing was already given in this session, keep it short and say
 so.
@@ -82,10 +82,13 @@ so.
 1. `journal_state.py consume <action_id>` — if refused, stop and tell {{OWNER}} the
    reason (never proceed on an unverifiable record).
 2. Read: the previous journal (its Next actions / Open questions, and the
-   `- Carries:` lines of its session blocks, item 29 G5: each carry that
+   `- Carries:` lines of its session blocks: each carry that
    is not `none` and not shown done later that day goes, once, under a
    `## Carryover in` section of today's page, placed before `## Log` and
-   created if missing, with the session it came from),
+   created if missing, with the session it came from; a carry is shown
+   done only when a later block's `- Done:` names the same work (same
+   action on the same thing, or its commit or path); when unsure, carry it,
+   since a stale carry costs one line and a lost one is forgotten work),
    `memory/working.md`, and today's file if it already has content.
    Run `python3 .claude/skills/daily-journal/scripts/upkeep_scan.py`
    (read-only; it includes the `prune_scan.py --due` check) and act on
@@ -94,28 +97,27 @@ so.
    (read-only): if `low_space` (free disk under 10 GB), the briefing warns
    with the free GB; if `stale` lists temp folders of this brain's Claude
    Code sessions idle for more than 24 hours, run its `delete_command`; the
-   count and MB freed go to the journal Log, not the briefing ({{OWNER}},
-   2026-10-18; silent since migration 0044).
+   count and MB freed go to the journal Log, not the briefing.
    Run `python3 .claude/skills/daily-journal/scripts/log_trim.py` (age caps
-   `logs` in `.brain/config.md`; rb-023): removals go to the journal Log, not
+   `logs` in `.brain/config.md`): removals go to the journal Log, not
    the briefing; a refusal (`ok: false`) is one briefing line.
    Run `python3 .claude/skills/brain-lint/scripts/compute_profile.py show`
-   (Pangea item 30: test and mutation budgets follow the machine): when it
+   (test and mutation budgets follow the machine): when it
    says `remeasured: true` because the machine changed, the briefing says the
    new budgets in one line (parallel test files, mutants per run); a first
    measure or an age remeasure goes to the journal Log only.
-   Memory is written directly during sessions (migration 0038): run
+   Memory is written directly during sessions: run
    `memory_lint` and name any memory flagged instruction-like or over the
    index cap in the briefing; nothing waits for promotion.
    **Skill nudge** (close step 6b, which a sealed day never ran): if the
    previous days' Log shows the same workflow done by hand twice, or a skill
    {{OWNER}} corrected, the briefing proposes it in one line, in plain words
    ("skill nudge: <what> → capability-assessment"); none if none.
-   **Prune proposals** ({{OWNER}}, 2026-12-02): when `upkeep.delicate` is
+   **Prune proposals:** when `upkeep.delicate` is
    `"ask"` and `.brain/prune-proposals.md` has open `- [ ]` lines, the
    briefing presents them one line each (what, why) and asks the owner to
    decide; never applied before the answer.
-   **Night consolidation** (rb-049/058/063; {{OWNER}}, 2026-11-16), when the
+   **Night consolidation**, when the
    brain-config `night.mode` is not `off`: `python3
    .claude/skills/brain-memory/scripts/night_consolidate.py status` (mode,
    last run, failures, login probe). A night agent runs it at 03:30; a brain
@@ -140,30 +142,37 @@ so.
    constraints from working memory, anything stale. Distinguish observed facts
    (files, logs) from declared ones.
 4. If the opening payload states a goal, write it under `## Goal` in today's
-   journal. If no goal is known, end the briefing with exactly:
+   journal. Goals in `memory/working.md` are standing goals for the
+   briefing (step 3), not today's goal: they never count as known here,
+   because the session may be about something else. If no goal is known,
+   end the briefing with exactly:
    `Qual è l'obiettivo della sessione di oggi?`
 5. `journal_state.py complete-open <action_id>`.
 
-## Upkeep (opening step 2; migration 0036)
+## Upkeep (opening step 2)
 
 `upkeep_scan.py` lists what fell due: `lint` (brain_lint errors), `prune`
 (a brain-prune run), `memory-review` (confirmed memories past
 `review_due_at`), `wiki-refresh` (stale wiki pages, at most 3 a day,
 oldest first; `deferred` counts the rest), `inbox` (files waiting in
 `inbox/`), `wiki-curate` (no `curate` entry in `wiki/log.md` for 7 days,
-`last` = the previous one; rb-033, kernel 0.3.49), `instructions-rewrite`
+`last` = the previous one), `instructions-rewrite`
 (`instructions.rewrite_due` in `.brain/config.md` reached, unset = six
-months after the first journal day; Pangea item 29 G7), plus `idle_days` and
+months after the first journal day), plus `idle_days` and
 `after_idle` (7 days or more without a journal page). It runs at every
 opening, so the backlog is caught whatever the owner asks that day and
-however long the brain sat idle.
+however long the brain sat idle. The same step runs
+`python3 .claude/skills/brain-lint/scripts/golden_results.py anchor-due`;
+when it prints `"due": true`, the briefing gets one line: a monthly blind
+check of 5 graded golden cases is due (`.brain/evals/README.md` § Blind
+grading).
 
 - **`assisted`** (opt-in, `upkeep.mode` in `.brain/config.md`): the
   briefing gives one line per due item and proposes its procedure.
-- **`autonomous`** (kernel default since migration 0044, every profile):
+- **`autonomous`** (kernel default, every profile):
   before the briefing, the session does the work itself,
-  inside the gates of `AGENTS.md` § 8, **silently** ({{OWNER}}, 2026-11-03,
-  migration 0044): it
+  inside the gates of `AGENTS.md` § 8, **silently**, because the owner
+  wants upkeep off his plate: it
   never proposes, asks or lists upkeep; the trace is the journal Log line
   and the procedure's own report, and the owner reverts by saying so.
   The briefing mentions upkeep only when something needs the owner (a
@@ -195,9 +204,13 @@ however long the brain sat idle.
   - `instructions-rewrite`: rules pile up over months; run `instruction-prune`
     on every always-loaded file and apply its destinies, then set
     `instructions.rewrite_due` to the item's `next` date. One Log line.
-  - `model-move` (Pangea item 43): a model family in use runs on a newer
+  - `model-move`: a model family in use runs on a newer
     id than the trusted one. Follow `.brain/evals/README.md` § Model moves
-    (golden runs on the new model under the pass rule written there); on a
+    (golden runs on the new model under the pass rule written there). Also
+    run `/claude-api harness-audit` on the hooks and the night job against
+    the new id (report-a-problem path for unattended runs, real time and
+    token limits shown to the model, injected reminders) and
+    `instruction-prune` on its findings; the report is data. On a
     pass, `model_watch.py stage <family> <id> shadow --how "<evidence>"`;
     on a fail, `stage … held` (the rollback: the night worker stays on the
     trusted id), and the briefing names the family, both ids and the

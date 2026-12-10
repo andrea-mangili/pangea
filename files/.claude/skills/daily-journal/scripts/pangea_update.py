@@ -199,6 +199,69 @@ def load_installer(release: Path):
     return mod
 
 
+HISTORY_BASE_COMMITS = 500
+BASE_REF = "refs/pangea/base"
+BASE_IDENTITY = {"GIT_AUTHOR_NAME": "pangea-update", "GIT_AUTHOR_EMAIL": "pangea-update@localhost",
+                 "GIT_COMMITTER_NAME": "pangea-update", "GIT_COMMITTER_EMAIL": "pangea-update@localhost"}
+
+
+def record_base(root: Path, files: dict, message: str, env=None) -> bool:
+    """Keep the release texts the new lock vouches for as a commit under refs/pangea/base, in the
+    brain's own repository and outside its branches (0.3.67): the next update's merge base no
+    longer depends on the release tag staying on the remote, nor on the release text ever
+    having been committed (a merged file never is). Best effort: False on any failure.
+    Known limit: the ref is local, never pushed; another clone of the brain falls back to
+    the release tag (kept on the remote: pangea_publish refuses a reset once a release is
+    public) and to the texts its own history holds."""
+    if not files:
+        return False
+    d = None
+    try:
+        d = Path(tempfile.mkdtemp())
+        e = {**(env or os.environ), **BASE_IDENTITY, "GIT_INDEX_FILE": str(d / "index")}
+        for rel, data in sorted(files.items()):
+            (d / "blob").write_bytes(data)
+            oid = git(root, "hash-object", "-w", "--no-filters", str(d / "blob"), env=e).stdout.decode().strip()
+            git(root, "update-index", "--add", "--cacheinfo", f"100644,{oid},{rel}", env=e)
+        tree = git(root, "write-tree", env=e).stdout.decode().strip()
+        parent = git(root, "rev-parse", "--verify", "-q", BASE_REF, env=e, check=False)
+        pargs = ["-p", parent.stdout.decode().strip()] if parent.returncode == 0 else []
+        c = git(root, "commit-tree", tree, *pargs, "-m", message, env=e).stdout.decode().strip()
+        git(root, "update-ref", BASE_REF, c, env=e)
+        return True
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    finally:
+        if d is not None:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def history_base(root: Path, rel: str, want: str | None, env=None) -> bytes | None:
+    """The base of a 3-way merge when the base release's tag is gone (the 0.3.65 history reset
+    deleted every old tag): the text of `rel` in the brain's own repository, on any ref
+    (refs/pangea/base, which each update writes, first), whose sha256 is `want`, the hash the
+    kernel lock records for it. The lock vouches for the text, so no unverified text is ever
+    merged; none found: None, and the file stays a conflict. Never raises."""
+    if not want:
+        return None
+    try:
+        # -m and --root: a text only a merge commit or a root commit holds is listed too
+        log = git(root, "log", "--all", "-m", "--root", f"-n{HISTORY_BASE_COMMITS}", "--format=", "--raw",
+                  "--no-abbrev", "--no-renames", "--", rel, env=env, check=False)
+        seen = set()
+        for ln in log.stdout.decode("utf-8", "replace").splitlines():
+            parts = ln.split("\t", 1)[0].split()
+            if len(parts) < 4 or parts[3] in seen or set(parts[3]) == {"0"}:
+                continue
+            seen.add(parts[3])
+            blob = git(root, "cat-file", "blob", parts[3], env=env, check=False)
+            if blob.returncode == 0 and sha(blob.stdout) == want:
+                return blob.stdout
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def merge3(ours: bytes, base: bytes, theirs: bytes, tmp: Path, env=None) -> tuple[bytes, bool]:
     d = Path(tempfile.mkdtemp(dir=tmp))
     for name, data in (("ours", ours), ("base", base), ("theirs", theirs)):
@@ -586,7 +649,8 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
                     bases[v] = old.render({**values, KV: v}, old_profile)[0]
                 except Exception:
                     bases[v] = None
-        return (bases[v] or {}).get(rel)
+        got = (bases[v] or {}).get(rel)
+        return got if got is not None else history_base(root, rel, klock["files"].get(rel), env)
 
     head0 = head(root, env)
     # The lock read before this baseline must still be HEAD's: the auto-update and reprofile both
@@ -728,6 +792,16 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
     finally:
         lock.release(lock.locks_dir(root), "git", info["owner"])
     commit = git(root, "rev-parse", "--short", "HEAD", env=env).stdout.decode().strip()
+    try:  # the update is committed: keeping its base is best effort and never reports a failure
+        kept = {}  # the text each new lock row vouches for: the next update's merge base
+        for rel, h in files.items():
+            if not inst.is_seed(rel):
+                text = new_files[rel] if sha(new_files[rel]) == h else base_text(rel)
+                if text is not None and sha(text) == h:
+                    kept[rel] = text
+        record_base(root, kept, f"Pangea {new_version}", env)
+    except Exception:
+        pass
     return {"result": "updated", "commit": commit, "reason": ""}
 
 
@@ -769,7 +843,8 @@ def connect(root, version: str | None = None, values: dict | None = None, profil
     the master never applied); a path named in `dropped` is locked instead, as removed
     by the owner, and never re-added. Only the lock and
     `.brain/config.md` are written, in one commit made outside brain_push (hooks off,
-    nothing pushed; migration 0045's exception, 0047)."""
+    nothing pushed; migration 0045's exception, 0047); the release texts the lock vouches
+    for are kept under refs/pangea/base (record_base), outside every branch."""
     root = Path(root).resolve()
     r = {"result": "failed", "version": None, "identical": 0, "differs": [], "absent": [],
          "values": {}, "commit": None, "reason": "", "warnings": []}
@@ -874,6 +949,11 @@ def connect(root, version: str | None = None, values: dict | None = None, profil
         finally:
             lock.release(lock.locks_dir(root), "git", info["owner"])
         r["commit"] = git(root, "rev-parse", "--short", "HEAD", env=env).stdout.decode().strip()
+        try:  # committed: keeping the base is best effort
+            record_base(root, {x: d for x, d in files.items() if x in new_lock["files"] and not inst.is_seed(x)},
+                        f"Pangea {r['version']}", env)
+        except Exception:
+            pass
         return {**r, "result": "connected"}
     except Exception as exc:  # reported, never raised: the brain stays as it was
         return {**r, "result": "failed", "reason": f"{type(exc).__name__}: {exc}"[:400]}

@@ -108,7 +108,7 @@ def audit(root: Path):
                 day = dt.date.fromisoformat(str(e["at"])[:10])
             except (ValueError, KeyError, TypeError):
                 continue
-            if not isinstance(e, dict):
+            if not isinstance(e, dict) or e.get("outcome") == "failure":  # no read, no use (audit v3)
                 continue
             if e.get("action_class") == "read" and isinstance(e.get("target"), str):
                 reads[e["target"]] = reads.get(e["target"], 0) + 1

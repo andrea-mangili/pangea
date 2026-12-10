@@ -208,11 +208,34 @@ def non_graph_warnings(out: str) -> list:
             and "cited by no wiki page" not in l and "other pages (--graph" not in l]
 
 
+RUNTIME_DEFAULT = ".brain/runtime.nosync"
+
+
+def pin_runtime(root: Path) -> None:
+    """Tests write runtime state under the kernel's default folder; scripts read `paths.runtime`. A host brain
+    on an older name (personal-brain: `.brain/runtime`) failed the 0.3.66 update for that alone (2026-12-10), so the
+    fixture's config names the default. Nothing else in the file changes; never raises."""
+    cfg = root / ".brain/config.md"
+    try:
+        text = cfg.read_text(encoding="utf-8")
+        m = re.search(r"```json brain-config[ \t]*\n(.*?)\n```", text, re.S)
+        data = json.loads(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return
+    paths = data.get("paths") if isinstance(data, dict) else None
+    if not isinstance(paths, dict) or paths.get("runtime") in (None, RUNTIME_DEFAULT):
+        return
+    paths["runtime"] = RUNTIME_DEFAULT
+    cfg.write_text(text[:m.start(1)] + json.dumps(data, indent=2, ensure_ascii=False) + text[m.end(1):],
+                   encoding="utf-8")
+
+
 class Fixture:
     def __init__(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="lint fixture ✓ "))
         self.root = self.tmp / "Brain ü"
         copy_brain(SRC, self.root)
+        pin_runtime(self.root)
         fit_context_budget(self.root)
         self.root = self.root.resolve()
         (self.root / "memory" / "auto").mkdir(exist_ok=True)

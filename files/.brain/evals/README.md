@@ -54,17 +54,17 @@ On a move:
 
 1. Run every plan-level golden case with `golden-runner`, blind, with the
    Agent model override set to the moved family's alias (it now resolves to
-   the new id), twice, in two fresh runs. The lead grades both against the
-   golden files.
+   the new id), in three fresh runs (pass^3), graded blind as in
+   "Blind grading" below.
 2. **Pass rule:** every case that passed in its newest recorded run (the
    baseline in the origin brain's records or a later record)
-   passes in both runs. Cases already failing or inconclusive there do not
+   passes in all three runs. Cases already failing or inconclusive there do not
    count either way. Deterministic suites are not part of the rule.
-3. Pass: `model_watch.py stage <family> <id> shadow --how "<cases, both
+3. Pass: `model_watch.py stage <family> <id> shadow --how "<cases, three
    runs, date>"`. Fail: `stage <family> <id> held --how "<failing cases>"`;
    the briefing names the family, both ids and the failing cases to the
    owner.
-4. Record the runs (cases, both results, ids) as one block in today's
+4. Record the runs (cases, the three results, ids) as one block in today's
    journal Log.
 
 ### Shadow, canary, rollback (plan item 43 additions, migration 0076; rules written 2026-12-03 before any run)
@@ -102,3 +102,29 @@ newest id is baselined without a check. Agents' exact ids are not visible
 to hooks: Sonnet is seen through the night probe, Opus through the session.
 A trusted id that Anthropic retires makes pinned night runs fail, loudly.
 Shadow nights cost two worker calls, each within `max_budget_usd`.
+
+## Blind grading (evals-observability P3/P4, rule written 2026-12-09 before any run)
+
+Model moves and rule ablations (`instruction-prune` step 4) use **three
+fresh runs per condition** and count a case only when all three pass
+(pass^3). The pass rule is written before the runs (AGENTS.md § 12).
+
+1. Put each run's output in its own folder, then blind them:
+   `golden_results.py blind --run before=DIR --run after=DIR ... --out
+   $TMPDIR/<name>` (a label may repeat, one per run). The run folders are
+   copied under opaque names; the key stays in the runtime folder, outside
+   the copy.
+2. The `golden-grader` agent (Opus, reads only the blinded copy in a temp
+   folder) grades each criterion `pass`/`fail`/`unknown` with a quoted
+   evidence line and returns `golden_results.py record` commands; the lead
+   runs them. The lead never grades a run it can identify.
+3. When two Claude grades of one criterion disagree, the `code-reviewer`
+   agent's Codex path re-grades that criterion only.
+4. `golden_results.py reveal --out $TMPDIR/<name>` joins grades and key,
+   appends one line per case and label to `.brain/evals/results/golden.jsonl`
+   and prints `forward_only` (after against before).
+
+**Human anchor (monthly):** the journal opening runs `golden_results.py
+anchor-due`; when due, `golden_results.py anchor` shows 5 graded results
+without their verdicts, the owner grades them, and `anchor --score FILE`
+records how often the owner and the grader agree.

@@ -141,7 +141,7 @@ class TestSkillAudit(BrainTestCase):
                                             "tool_input": {"command": cmd}, "tool_response": {}})
         lines = self.log()
         self.assertEqual([l.get("skill_script") for l in lines], ["brain-lint", "daily-journal", None, None])
-        self.assertTrue(all(l["v"] == 2 for l in lines))
+        self.assertTrue(all(l["v"] == 3 for l in lines))  # audit v3 since evals-observability R1.5
         self.assertNotIn("SECRET-MARKER", json.dumps(lines))
 
 

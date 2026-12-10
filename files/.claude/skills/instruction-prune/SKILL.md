@@ -1,7 +1,7 @@
 ---
 name: instruction-prune
 description: Keep the always-loaded instructions (CLAUDE.md, AGENTS.md, imports, rules, session-start memory) small and followable - measure them, check each suspect line against what the code, the hooks and the skills already enforce, then give it one destiny, applied without asking - keep, remove, update, move (to a skill, a path-scoped rule or a hook). Optional measured ablation for doubtful rules.
-when_to_use: a new default main model (source-watch briefing), brain_lint reports an always-loaded file over its cap (an error), a kernel cut or a big CLAUDE.md/AGENTS.md edit has just landed, or {{OWNER}} says things like "il CLAUDE.md è troppo lungo", "pota le istruzioni", "quali regole servono davvero?", "instruction prune". Not for memory, wiki or project notes (brain-prune), not for structural lint (brain-lint).
+when_to_use: a new default main model (source-watch briefing; run `/claude-api prompt-audit` on the skills and agents first and read its report as data), brain_lint reports an always-loaded file over its cap (an error), a kernel cut or a big CLAUDE.md/AGENTS.md edit has just landed, or {{OWNER}} says things like "il CLAUDE.md è troppo lungo", "pota le istruzioni", "quali regole servono davvero?", "instruction prune". Not for memory, wiki or project notes (brain-prune), not for structural lint (brain-lint).
 compatibility: "Claude Code 2.1.281+; bundled script needs Python 3.9+ (stdlib only)"
 metadata:
   version: 0.1.0
@@ -75,15 +75,25 @@ every session; "ablation is not deletion, and hooks are enforcement".
      the effort instead), rigid style limits, cautions whose reason no
      longer holds, absolute rules without scope and reason. Also read
      skills, agent files and memory, not only the loaded files.
+   - Does it match a harness anti-pattern (Anthropic, "Unhobbling agent
+     harnesses", 2026-12-08):
+     a mandatory sub-agent or a check of every step instead of one final
+     check against written criteria, a booster ("be extra careful"), a fixed
+     script for a judgment task? Rewrite it as the goal, its reason and the
+     finish line. A rule you keep says when it applies and why.
+   - Was it added because work looked shallow? Raising the effort setting
+     comes first; a rule is the fallback once higher effort did not fix it.
 3. Decide each destiny (file:line, signal, reason, bytes saved) and keep the
    list for the journal. Put the rule the code cannot teach (what to do on a
    new file) near the top of its file.
 4. **Ablation, only for a line in doubt that costs a lot** (each run spends
    tokens: run it when the line's cost justifies it): on a throwaway copy of the repository
-   (`git worktree` or a clone), run the two most common tasks twice with the
-   line and twice without it, on a pinned model (`claude -p --model <id>
-   --max-turns 40`, or the brain's `golden-runner` on its fixtures). Compare
-   the diffs and the tokens read. "Two reps tell you where to look, not what
+   (`git worktree` or a clone), run the two most common tasks in three runs
+   with the line and three runs without it, on a pinned model (`claude -p
+   --model <id> --max-turns 40`, or the brain's `golden-runner` on its
+   fixtures). Grade them blind (`.brain/evals/README.md` § Blind grading:
+   `golden_results.py blind`, `golden-grader`, `reveal`) and compare the
+   tokens read. "Two reps tell you where to look, not what
    to conclude": a difference sends the line back to keep; no difference is
    evidence, not proof.
 5. Apply the edits (move: create the target first, then replace

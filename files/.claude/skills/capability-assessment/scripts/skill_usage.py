@@ -93,7 +93,7 @@ def skill_entries(root: Path):
                 day = dt.date.fromisoformat(str(e["at"])[:10])
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
-            if not isinstance(e, dict):
+            if not isinstance(e, dict) or e.get("outcome") == "failure":  # a failed call is no use (audit v3)
                 continue
             v = e.get("v") if isinstance(e.get("v"), int) else 1
             name = None

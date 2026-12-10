@@ -73,6 +73,7 @@ def governed_writes(root: Path, cfg, day: dt.date, session_id: str, since: str) 
             continue
         if (isinstance(e, dict) and e.get("session_id") == session_id
                 and e.get("action_class") == "local-write-governed-layer"
+                and e.get("outcome") != "failure"  # a failed Write/Edit changed nothing
                 and e.get("layer") != "journal" and str(e.get("at", "")) > since):
             n += 1
     return n

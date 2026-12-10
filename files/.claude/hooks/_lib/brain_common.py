@@ -135,6 +135,7 @@ def read_stdin_json() -> Dict[str, Any]:
 
 def emit(obj: Dict[str, Any]) -> None:
     """Write a hook's output; every string loses its invisible characters first (K2, migration 0086)."""
+    raw = obj
     try:
         import invisible  # same _lib folder, already on sys.path for every hook
         obj = invisible.clean(obj)
@@ -142,6 +143,49 @@ def emit(obj: Dict[str, Any]) -> None:
         pass
     sys.stdout.write(json.dumps(obj, ensure_ascii=False))
     sys.stdout.flush()
+    # after the output, never instead of it: a hook warning also goes to the hook-error log (R2)
+    msg = raw.get("systemMessage") if isinstance(raw, dict) else None
+    if isinstance(msg, str) and msg.startswith(HOOK_ERROR_PREFIX):
+        rest = msg[len(HOOK_ERROR_PREFIX):]
+        name = rest.split(":", 1)[0].strip() if ":" in rest else ""
+        log_hook_error(name or "unknown", msg)
+
+
+HOOK_ERROR_PREFIX = "⚠️ brain "
+
+
+def log_hook_error(hook: str, message: str) -> None:
+    """Append one line to <runtime>/hook-errors/YYYY-MM-DD.jsonl (evals-observability R2): time, hook
+    name, the warning cut to 300 characters. Never raises, never prints; skipped in a cloud session.
+    Read by the night error pass (brain-memory/scripts/error_triage.py)."""
+    try:
+        if is_cloud():
+            return
+        root = find_root()
+        cfg = load_config(root)
+        now = now_local(cfg)
+        log = runtime_dir(root, cfg, "hook-errors") / f"{now.date().isoformat()}.jsonl"
+        append_line(log, json.dumps({"at": iso(now), "hook": hook[:64], "message": message[:300]},
+                                    ensure_ascii=False))
+    except Exception:
+        pass
+
+
+def _log_uncaught(tp, value, tb) -> None:
+    """sys.excepthook: an exception escaping a script that imports this module is logged as
+    `uncaught <Class>` (no exception text), then handled as Python would (R2.3)."""
+    try:
+        if not issubclass(tp, (KeyboardInterrupt, SystemExit)):
+            script = Path(sys.argv[0]).stem if sys.argv and sys.argv[0] else ""
+            log_hook_error(script or "unknown", f"uncaught {tp.__name__}")
+    except Exception:
+        pass
+    _PREVIOUS_EXCEPTHOOK(tp, value, tb)
+
+
+_PREVIOUS_EXCEPTHOOK = sys.excepthook
+if getattr(_PREVIOUS_EXCEPTHOOK, "__name__", "") != "_log_uncaught":  # loaded twice: one log, not two
+    sys.excepthook = _log_uncaught
 
 
 def is_cloud() -> bool:

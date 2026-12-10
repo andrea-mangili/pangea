@@ -2,22 +2,27 @@
 one orphan commit and every old release tag is deleted on the remote. A brain already connected
 keeps its daily update: its bare copy drops the deleted tags (fetch --prune), takes the new
 signed tag although its commit shares no history with the old ones, and updates untouched
-kernel files. A file the owner changed cannot be 3-way merged without its base release, so it
-is kept and listed as a conflict; re-publishing the base release's tag on an orphan commit of
-the same tree brings the merge back.
+kernel files. A file the owner changed is still 3-way merged: with its base release's tag gone,
+the base is the file's own text in the brain's git history whose sha256 is the one the kernel
+lock records (Pangea 0.3.67); with no such text, it is kept and listed as a conflict.
 
 Run from the brain root:
     python3 -m unittest discover -s .brain/evals/hooks -p test_pangea_update_reset.py -v
 """
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_pangea_update import DOC_V1, PangeaBase, git, pu  # noqa: E402
+import test_pangea_update as tpu  # noqa: E402
+from test_pangea_update import DOC_V1, GIT_ENV, PangeaBase, git, pu  # noqa: E402
+
+sha = pu.sha
 
 
 class HistoryResetTest(PangeaBase):
@@ -57,9 +62,40 @@ class HistoryResetTest(PangeaBase):
         self.assertEqual(r["result"], "updated", r)
         self.assertEqual(self.lock()["version"], "1.0.1")
         self.assertEqual(self.text(".claude/hooks/a.py"), "x = 2\n")
-        self.assertEqual(r["conflicts"], ["doc.md"], r)  # no base release left to merge from
+        self.assertEqual(r["conflicts"], [], r)
+        self.assertEqual(r["merged"], ["doc.md"], r)  # base found in the brain's own history
         self.assertIn("line 1 (mine)", self.text("doc.md"))
+        self.assertIn("line 10 (kernel)", self.text("doc.md"))
         self.assertEqual(git(bare, "tag", "-l").split(), ["v1.0.1"])  # the deleted tag is gone here too
+
+    def test_history_base_needs_the_hash_the_lock_records(self):
+        """A text in the history that the lock does not vouch for is never used as a base."""
+        self.connected_brain_with_an_owner_edit()
+        lock = self.lock()
+        lock["files"]["doc.md"] = "0" * 64
+        (self.brain / ".brain/kernel-lock.json").write_text(json.dumps(lock, indent=1) + "\n", encoding="utf-8")
+        self.commit_brain("lock edited")
+        self.reset_history()
+        self.new_release()
+        r = self.update(force=True)
+        self.assertEqual(r["result"], "updated", r)
+        self.assertEqual(r["conflicts"], ["doc.md"], r)
+        self.assertIn("line 1 (mine)", self.text("doc.md"))
+        self.assertNotIn("line 10 (kernel)", self.text("doc.md"))
+
+    def test_history_base_from_an_older_commit(self):
+        """The base text is found even when later commits changed the file again."""
+        self.connected_brain_with_an_owner_edit()
+        (self.brain / "doc.md").write_text(self.text("doc.md").replace("line 3\n", "line 3 (mine too)\n"),
+                                           encoding="utf-8")
+        self.commit_brain("second owner edit")
+        self.reset_history()
+        self.new_release()
+        r = self.update(force=True)
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        doc = self.text("doc.md")
+        for line in ("line 1 (mine)", "line 3 (mine too)", "line 10 (kernel)"):
+            self.assertIn(line, doc)
 
     def test_base_tag_republished_on_an_orphan_commit_merges_again(self):
         self.connected_brain_with_an_owner_edit()
@@ -89,6 +125,146 @@ class HistoryResetTest(PangeaBase):
         r = self.update(force=True)
         self.assertEqual(r["result"], "failed", r)
         self.assertEqual(self.text(".claude/hooks/a.py"), "x = 1\n")
+
+
+class HistoryBaseTest(PangeaBase):
+    """history_base and record_base on their own (mutation audit, from the requirement)."""
+
+    def repo_with_history(self):
+        d = Path(tempfile.mkdtemp(dir=self.tmp))
+        git(d, "init", "-q")
+        (d / "f.txt").write_bytes(b"old\n")
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "one")
+        (d / "f.txt").write_bytes(b"new\n")
+        git(d, "add", "-A")
+        git(d, "commit", "-q", "-m", "two")
+        return d
+
+    def test_returns_the_text_whose_hash_matches(self):
+        d = self.repo_with_history()
+        self.assertEqual(pu.history_base(d, "f.txt", sha(b"old\n"), GIT_ENV), b"old\n")
+        self.assertEqual(pu.history_base(d, "f.txt", sha(b"new\n"), GIT_ENV), b"new\n")
+
+    def test_no_text_with_that_hash_is_none(self):
+        d = self.repo_with_history()
+        self.assertIsNone(pu.history_base(d, "f.txt", sha(b"never committed\n"), GIT_ENV))
+        self.assertIsNone(pu.history_base(d, "missing.txt", sha(b"old\n"), GIT_ENV))
+
+    def test_empty_or_missing_lock_hash_is_none(self):
+        d = self.repo_with_history()
+        self.assertIsNone(pu.history_base(d, "f.txt", "", GIT_ENV))
+        self.assertIsNone(pu.history_base(d, "f.txt", None, GIT_ENV))
+
+    def test_never_raises_outside_a_git_repository(self):
+        d = Path(tempfile.mkdtemp(dir=self.tmp))
+        env = {**GIT_ENV, "GIT_CEILING_DIRECTORIES": str(self.tmp)}
+        self.assertIsNone(pu.history_base(d, "f.txt", sha(b"old\n"), env))
+        self.assertIsNone(pu.history_base(d / "nowhere", "f.txt", sha(b"old\n"), env))
+        self.assertFalse(pu.record_base(d / "nowhere", {"f.txt": b"x\n"}, "m", env))
+
+    def test_record_base_keeps_texts_off_the_branches_and_history_base_finds_them(self):
+        d = self.repo_with_history()
+        head = git(d, "rev-parse", "HEAD")
+        self.assertTrue(pu.record_base(d, {"f.txt": b"kept\n", "a/b.md": b"deep\n"}, "Pangea 9", GIT_ENV))
+        self.assertTrue(pu.record_base(d, {"f.txt": b"kept 2\n"}, "Pangea 10", GIT_ENV))
+        self.assertEqual(git(d, "rev-parse", "HEAD"), head)  # the branch is untouched
+        self.assertEqual(git(d, "status", "--porcelain"), "")
+        self.assertEqual(git(d, "rev-list", "--count", pu.BASE_REF).strip(), "2")  # one chain
+        self.assertEqual(git(d, "log", "-1", "--format=%an %s", pu.BASE_REF).strip(), "pangea-update Pangea 10")
+        self.assertEqual(pu.history_base(d, "f.txt", sha(b"kept\n"), GIT_ENV), b"kept\n")
+        self.assertEqual(pu.history_base(d, "a/b.md", sha(b"deep\n"), GIT_ENV), b"deep\n")
+        self.assertIsNone(pu.history_base(d, "f.txt", sha(b"not kept\n"), GIT_ENV))
+        self.assertFalse(pu.record_base(d, {}, "empty", GIT_ENV))
+
+
+class MergedBeforeResetTest(PangeaBase):
+    """Code review 0.3.67: a merged file's release text is never committed; the base ref keeps it."""
+    connected_brain_with_an_owner_edit = HistoryResetTest.connected_brain_with_an_owner_edit
+    reset_history, finish_reset = HistoryResetTest.reset_history, HistoryResetTest.finish_reset
+    new_release = HistoryResetTest.new_release
+
+    def test_base_found_past_a_commit_where_the_file_was_deleted(self):
+        self.connected_brain_with_an_owner_edit()
+        (self.brain / "doc.md").unlink()
+        self.commit_brain("owner deletes doc")
+        (self.brain / "doc.md").write_text(
+            DOC_V1.replace("line 1\n", "line 1 (mine)\n").replace("line 3\n", "line 3 (back)\n"),
+            encoding="utf-8")
+        self.commit_brain("owner restores doc with a change")
+        self.reset_history()
+        self.new_release()
+        r = self.update(force=True)
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        doc = self.text("doc.md")
+        for line in ("line 1 (mine)", "line 3 (back)", "line 10 (kernel)"):
+            self.assertIn(line, doc)
+
+    def test_a_file_merged_before_the_reset_merges_again_after_it(self):
+        self.connected_brain_with_an_owner_edit()
+        self.release("1.0.1", {**self.v1, "doc.md": DOC_V1.replace("line 5\n", "line 5 (k1)\n")})
+        r = self.update(force=True)
+        self.assertEqual(r["merged"], ["doc.md"], r)  # 1.0.1's text is in no commit of main
+        self.assertEqual(git(self.brain, "log", "-1", "--format=%s", pu.BASE_REF).strip(), "Pangea 1.0.1")
+        git(self.repo, "checkout", "-q", "--orphan", "fresh")
+        for t in ("v1.0.0", "v1.0.1"):
+            git(self.repo, "tag", "-d", t)
+        self.release("1.0.2", {**self.v1, "doc.md": DOC_V1.replace("line 5\n", "line 5 (k1)\n")
+                               .replace("line 10\n", "line 10 (k2)\n")})
+        self.finish_reset()
+        r = self.update(force=True)
+        self.assertEqual(r["result"], "updated", r)
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        self.assertEqual(r["conflicts"], [], r)
+        doc = self.text("doc.md")
+        for line in ("line 1 (mine)", "line 5 (k1)", "line 10 (k2)"):
+            self.assertIn(line, doc)
+
+    def test_a_text_on_another_ref_with_the_wrong_hash_is_ignored(self):
+        self.connected_brain_with_an_owner_edit()
+        lock = self.lock()
+        lock["files"]["doc.md"] = sha(b"something else\n")
+        (self.brain / ".brain/kernel-lock.json").write_text(json.dumps(lock, indent=1) + "\n", encoding="utf-8")
+        self.commit_brain("lock edited")
+        pu.record_base(self.brain, {"doc.md": DOC_V1.encode()}, "decoy", GIT_ENV)
+        self.reset_history()
+        self.new_release()
+        r = self.update(force=True)
+        self.assertEqual(r["conflicts"], ["doc.md"], r)
+
+
+class BaseRefTest(PangeaBase):
+    """refs/pangea/base after connect and for held files (code review 0.3.67 round 2)."""
+    pre_pangea, connect = tpu.PangeaConnectTest.pre_pangea, tpu.PangeaConnectTest.connect
+
+    def base_text_on_ref(self, rel):
+        return git(self.brain, "show", f"{pu.BASE_REF}:{rel}")
+
+    def test_connect_keeps_the_base_of_a_file_that_differs(self):
+        self.pre_pangea()
+        root = git(self.brain, "rev-list", "--max-parents=0", "HEAD").strip()
+        git(self.brain, "reset", "-q", "--soft", root)  # no commit of the brain holds the release text
+        git(self.brain, "commit", "-q", "--amend", "-m", "pre-Pangea brain, one commit")
+        self.assertEqual(self.connect()["result"], "connected")
+        self.assertEqual(self.base_text_on_ref("doc.md"), DOC_V1)
+        git(self.repo, "tag", "-d", "v1.0.0")  # the base tag goes away
+        self.release("1.0.1", {**self.v1, "doc.md": DOC_V1.replace("line 10\n", "line 10 (kernel)\n")})
+        r = self.update(force=True)
+        self.assertEqual(r["merged"], ["doc.md"], r)
+        self.assertIn("line 1 (mine)", self.text("doc.md"))
+        self.assertIn("line 10 (kernel)", self.text("doc.md"))
+
+    def test_a_held_file_keeps_its_old_base_on_the_ref(self):
+        self.release("1.0.0", self.v1)
+        self.install()
+        (self.brain / "doc.md").write_text(DOC_V1 + "uncommitted\n", encoding="utf-8")  # dirty: held
+        self.release("1.0.1", {**self.v1, "doc.md": DOC_V1.replace("line 10\n", "line 10 (kernel)\n"),
+                               ".claude/hooks/a.py": "x = 2\n"})
+        r = self.update(force=True)
+        self.assertEqual(r["conflicts"], ["doc.md"], r)
+        self.assertEqual(self.lock()["held"], {"doc.md": "1.0.0"})
+        self.assertEqual(self.base_text_on_ref("doc.md"), DOC_V1)  # 1.0.0's text, as the lock row says
+        self.assertEqual(self.base_text_on_ref(".claude/hooks/a.py"), "x = 2\n")
 
 
 if __name__ == "__main__":

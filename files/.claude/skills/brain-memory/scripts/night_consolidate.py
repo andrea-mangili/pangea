@@ -99,6 +99,13 @@ from brain_common import (  # noqa: E402
 from memory_lint import INSTRUCTION_LIKE  # noqa: E402  (same folder: one definition of instruction-like text)
 import observations as obs  # noqa: E402
 import brain_projects  # noqa: E402
+TRIAGE_IMPORT_ERROR = None
+try:  # same folder: the code-only night error pass (evals-observability R7); absent in a partial copy
+    import error_triage  # noqa: E402
+except ImportError as _exc:
+    error_triage = None
+    if getattr(_exc, "name", None) != "error_triage":  # the module is there but broken: say so each night
+        TRIAGE_IMPORT_ERROR = f"{type(_exc).__name__}: {_exc}"[:200]
 
 DEFAULTS = {"mode": "off", "model": "sonnet", "max_budget_usd": 1.0, "claude": "~/.local/bin/claude",
             "window_days": 3, "idle_minutes": 30, "input_max_chars": 60000, "session_max_chars": 12000,
@@ -432,14 +439,16 @@ def select(root: Path, cfg: dict, s: dict, state: dict, whole: bool = False) -> 
             got, size = obs.read_entries(f), f.stat().st_size
         except OSError:
             continue
-        g = groups.setdefault(f.stem, {"entries": [], "size": 0, "m": 0.0})
+        g = groups.setdefault(f.stem, {"entries": [], "size": 0, "m": 0.0, "pending": False})
         g["entries"] += carried(got)
         g["size"] += size
         g["m"] = max(g["m"], m)
+        g["pending"] = g["pending"] or f.parent.name == "pending"
     for sid, g in sorted(groups.items(), key=lambda x: x[1]["m"]):
         entries = [e for _, e in sorted(g["entries"], key=lambda p: p[0])]
         size, m = g["size"], g["m"]
-        if not ended(m, entries):
+        # only an ended session leaves pending/ (observations.claim): with no pending file it is over
+        if g["pending"] and not ended(m, entries):
             if time.time() - m < float(s["idle_minutes"]) * 60:
                 busy = True
             continue
@@ -1612,6 +1621,42 @@ QUIET = ("off", "stopped", "done-today", "early")  # catch-up results not logged
 
 
 def run(root: Path, claude_arg: str | None = None, force: bool = False, catch_up: bool = False) -> dict:
+    """One night. The code-only error pass (error_triage, evals-observability R7) runs once, after the
+    STOP and once-a-day checks and before the busy check; its review file joins the night's commit,
+    or is committed alone."""
+    box: dict = {}
+    out = _run(root, claude_arg, force, catch_up, box)
+    for key in ("error_triage", "error_triage_error"):
+        if key in box:
+            out[key] = box[key]
+    rel = box.get("triage_written")
+    if rel and not box.get("triage_in_night") and dirty(root, rel):  # not in the night's own commit
+        ok, note = push(root, settings(load_config(root)), [rel],
+                        [f"night: error pass review items ({box['today']})",
+                         "Night error pass (error_triage.py, code only, no model). git revert undoes it."])
+        out["error_triage_committed"] = ok
+        if not ok:
+            out["error_triage_commit_error"] = note
+    return out
+
+
+def triage_step(root: Path, cfg: dict, today: str, box: dict) -> None:
+    box["today"] = today
+    if error_triage is None:  # a brain without the script: the night runs as before
+        if TRIAGE_IMPORT_ERROR:
+            box["error_triage_error"] = TRIAGE_IMPORT_ERROR
+        return
+    try:
+        res = error_triage.run(root, cfg, today)
+    except Exception as exc:  # the night goes on without it
+        box["error_triage_error"] = f"{type(exc).__name__}: {clean(str(exc), 200)}"
+        return
+    box["error_triage"] = res
+    if isinstance(res, dict) and res.get("result") == "live" and isinstance(res.get("written"), str):
+        box["triage_written"] = res["written"]
+
+
+def _run(root: Path, claude_arg: str | None, force: bool, catch_up: bool, box: dict) -> dict:
     cfg = load_config(root)
     s = settings(cfg)
     if s["mode"] == "off":
@@ -1625,6 +1670,7 @@ def run(root: Path, claude_arg: str | None = None, force: bool = False, catch_up
         return {"result": "done-today"}
     if catch_up and now_local(cfg).strftime("%H:%M") < str(s["catchup_after"]):
         return {"result": "early"}  # a night agent, where there is one, runs first
+    triage_step(root, cfg, today, box)
 
     def fail(reason: str) -> dict:
         state["failures"] = int(state.get("failures") or 0) + 1
@@ -1711,9 +1757,13 @@ def run(root: Path, claude_arg: str | None = None, force: bool = False, catch_up
     if weekly:
         state["last_weekly"] = today
     if s["mode"] == "live":
-        own = ledger(state, "uncommitted")
+        own = dict(ledger(state, "uncommitted"))
+        if box.get("triage_written") and (root / box["triage_written"]).is_file():
+            own[box["triage_written"]] = digest(root / box["triage_written"])  # tonight's own lines
         done = apply_live(root, today, accepted, skills, memory, int(s["review_days"]), own, weekly, projects)
         committed, note = commit(root, s, today, done)
+        if box.get("triage_written") in done["written"]:  # the night's commit carries it (or retries it)
+            box["triage_in_night"] = True
         if committed:
             state["uncommitted"] = {}
         else:  # the job's own files wait for the next night's commit, recognised by their hash
