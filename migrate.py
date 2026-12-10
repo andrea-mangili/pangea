@@ -473,6 +473,13 @@ def ignore_lines(old: bytes, kernel: bytes) -> list:
     return [ln for ln in dict.fromkeys(lines_of(old)) if ln not in have and not ln.startswith("#")]
 
 
+def settings_object(old: bytes) -> bool:
+    try:
+        return isinstance(json.loads(old), dict)
+    except ValueError:
+        return False
+
+
 def settings_shape(old: bytes) -> bool:
     """A JSON object whose hooks, if any, have the shape the merge reads: {event: [{hooks: [{...}]}]}."""
     try:
@@ -494,9 +501,14 @@ def classify(rel: str, old, rendered: dict, inst, kernel_skills: set, names=()) 
         if inst.is_seed(rel) or rel in BRAIN_LOGS:
             return {"group": "data", "action": "keep"}
         if rel == SETTINGS:
-            if not settings_shape(old):
+            if not settings_object(old):
                 return {"group": "kernel", "action": "review",
-                        "why": "not settings as the kernel knows them: nothing to merge; name what covers it (replace, by) or archive it"}
+                        "why": "not settings as the kernel knows them (not a JSON object): nothing to merge, so its "
+                               "deny rules could not be carried; name what covers it (replace, by) or archive it"}
+            if not settings_shape(old):  # batch 1, M1: its deny lists still reach the new brain
+                return {"group": "kernel", "action": "merge",
+                        "why": "its hooks could not be read: the kernel's hooks, the brain's permissions and sandbox "
+                               "lists; the original is archived unchanged"}
             return {"group": "kernel", "action": "merge", "why": "kernel hooks, kept guards, the brain's permissions"}
         kernel = rendered[rel]
         if old == kernel:
@@ -1935,9 +1947,11 @@ def hook_scripts(settings: dict) -> list:
     out = []
     for event, groups in (settings.get("hooks") or {}).items():
         for grp in groups if isinstance(groups, list) else []:
+            if not isinstance(grp, dict) or not isinstance(grp.get("hooks", []), list):
+                continue  # a shape the merge cannot read either (M1): no script named here
             m = str(grp.get("matcher") or "").strip()
             tokens = None if m in ("", "*", ".*") else {t.strip() for t in m.split("|") if t.strip()}
-            for h in grp.get("hooks", []) if isinstance(grp, dict) else []:
+            for h in grp.get("hooks", []):
                 found = HOOK_SCRIPT_RE.search(str(h.get("command", ""))) if isinstance(h, dict) else None
                 if found:
                     out.append((event, tokens, ".claude/hooks/" + found.group(1)))
@@ -2375,6 +2389,8 @@ def merged_settings(old: bytes, kernel: bytes, entries: dict, rendered: dict, in
     new_s = json.loads(kernel)
     old_s.pop("autoMemoryDirectory", None)  # a machine path: the kernel's lint refuses it here
     old_hooks = old_s.pop("hooks", {}) or {}
+    if not settings_shape(old):  # hooks it cannot read: the kernel's alone; the original is archived (M1)
+        old_hooks = {}
     kernel_hooks = new_s.pop("hooks", {}) or {}
     merged = inst.merge_json(old_s, new_s)
 
@@ -2762,10 +2778,28 @@ def merge_phase(source: Path, target: Path, doc: dict, rendered: dict, inst, man
     each one merges into what the earlier ones left, so nothing a source brought is lost."""
     entries, name = doc["entries"], doc["name"]
     merged = []
+    doc.pop("settings_archive", None)  # set only below, never taken from a plan file
+    doc.pop("settings_archive_sha", None)
     if SETTINGS in entries and destiny(entries[SETTINGS]) == "merge":
         kernel = (target / SETTINGS).read_bytes() if many else rendered[SETTINGS]
-        put(target, SETTINGS, merged_settings(read_source(source, SETTINGS), kernel, entries, rendered, inst))
+        old = read_source(source, SETTINGS)
+        put(target, SETTINGS, merged_settings(old, kernel, entries, rendered, inst))
         merged.append(SETTINGS)
+        if not settings_shape(old):  # its hooks could not be read: kept byte for byte, named in the note (M1)
+            # Never a place the plan gives a source file (copied, archived or dropped there), nor one on disk.
+            planned = {nfc(r) for r in entries} | {nfc(str(t)) for r, e in entries.items() if (t := final_to(r, e, name))}
+            copy, n = archive_path(name, SETTINGS), 1
+            while nfc(copy) in planned or (target / copy).exists() or (target / copy).is_symlink():
+                n += 1
+                copy = archive_path(name, f".claude/settings-{n}.json")
+            put(target, copy, old)
+            merged.append(copy)  # committed with the rest
+            doc["settings_archive"] = copy  # nothing_lost reads it back, against the bytes archived here
+            doc["settings_archive_sha"] = hashlib.sha256(old).hexdigest()
+            note = (f"`{SETTINGS}`: its hooks could not be read, so the kernel's hooks are in place; its permissions "
+                    f"and sandbox lists were kept. The original is archived unchanged at `{copy}`.")
+            if note not in doc.setdefault("config_conflicts", []):
+                doc["config_conflicts"].append(note)
         if sandbox_on(kernel) and not sandbox_on((target / SETTINGS).read_bytes()):
             note = (f"`{SETTINGS}`: sandbox off, as in the old brain: its jobs may read secrets or reach hosts the "
                     "kernel's sandbox blocks. Turn it on once they are allowed in it.")
@@ -3189,6 +3223,10 @@ def nothing_lost(source: Path, target: Path, doc: dict, rendered: dict, env=None
                              if ln not in have]
         else:
             problems += copy_problems(source, target, rel, e, d, to, tracked, carried)
+    kept, want = doc.get("settings_archive"), doc.get("settings_archive_sha")  # M1: archived byte for byte, committed
+    if kept and not ((target / kept).is_file() and hashlib.sha256((target / kept).read_bytes()).hexdigest() == want
+                     and nfc(kept) in tracked):
+        problems.append(f"{kept}: the original {SETTINGS} is not archived unchanged in the new brain")
     for meta in created_now(doc):
         if meta not in tracked:
             problems.append(f"{meta}: {created_label(meta).split(' ', 1)[1]} missing from the new brain")
@@ -4574,7 +4612,9 @@ def apply_many(sources, target, release: Path, plan_file=None, env=None, suites=
         recorded = [MIGRATED]
         for sub, src in zip(doc["sources"], srcs):
             sub["merged_with"] = [n for n in names if n != sub["name"]]
-            sub["config_conflicts"] = doc["config_conflicts"] if sub["kind"] == "brain" else []
+            # the plan's conflicts, then the notes this source's merge added (archived settings, sandbox off)
+            shared = doc["config_conflicts"] if sub["kind"] == "brain" else []
+            sub["config_conflicts"] = list(dict.fromkeys(shared + sub.get("config_conflicts", [])))
             put(tgt, note_path(sub["name"]), note_text(sub, src).encode("utf-8", "backslashreplace"))
             recorded.append(note_path(sub["name"]))
         commit(tgt, "migrated: record", recorded, env=env, identity=who,

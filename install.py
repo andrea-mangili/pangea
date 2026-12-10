@@ -8,14 +8,18 @@ Usage: install.py --target DIR --owner NAME --brain-name NAME
 
 Verifies files/ and profiles/ against the KERNEL.md manifest (--check stops
 there), copies files/ into DIR with placeholders filled, never overwriting an
-existing file (conflicts → exit 2, nothing written). With --profile, the
+existing file (conflicts → exit 2, nothing written; a rerun on this run's own
+unfinished install, same lock, version, profile, owner and brain name, keeps the
+files it wrote and finishes). OS junk (._*, .DS_Store, Thumbs.db, __pycache__,
+*.pyc) is ignored. With --profile, the
 profile's files/ are layered on top (a profile file replaces the kernel file
 at the same path), its append/ fragments are appended to the kernel files,
 and settings.merge.json / config.merge.json are merged into
 .claude/settings.json and the brain-config block (lists extended without
 duplicates). --prefill copies a file of unconfirmed scope proposals to
 .brain/scope-prefill.md. Creates local state (runtime,
-auto memory, settings.local.json) with the brain's own attach_machine.py, runs `git init` if DIR is not a repository
+auto memory, settings.local.json) with the brain's own attach_machine.py (a failure there is reported as
+pending, exit 1, and the install goes on), runs `git init` if DIR is not a repository
 (no staging, no commit), writes .brain/migrations/0001-kernel-install.md, then
 runs the test suite and brain_lint --bootstrap. Prints one JSON summary.
 """
@@ -48,6 +52,15 @@ def version() -> str:
     return m.group(1) if m else "unknown"
 
 
+def junk(rel: str) -> bool:
+    """Files an operating system or a Python run leaves in a package (macOS unzip, Finder, Windows, bytecode):
+    never part of the kernel, never checked, never written (batch 1, I3)."""
+    parts = rel.split("/")
+    name = parts[-1]
+    return (name in (".DS_Store", "Thumbs.db") or name.startswith("._") or name.endswith(".pyc")
+            or "__pycache__" in parts[:-1])
+
+
 def manifest_problems() -> list:
     """files/ and profiles/ must match KERNEL.md exactly (sha256[:12] per file, nothing missing or extra).
 
@@ -56,10 +69,10 @@ def manifest_problems() -> list:
     rows = dict(re.findall(r"^\| `([^`]+)` \| ([0-9a-f]{12}) \|$",
                            (HERE / "KERNEL.md").read_text(encoding="utf-8"), re.M))
     have = {p.relative_to(FILES).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()[:12]
-            for p in FILES.rglob("*") if p.is_file() and p.name != ".DS_Store"}
+            for p in FILES.rglob("*") if p.is_file() and not junk(p.relative_to(FILES).as_posix())}
     if PROFILES.is_dir():
         have.update({p.relative_to(HERE).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()[:12]
-                     for p in PROFILES.rglob("*") if p.is_file() and p.name != ".DS_Store"})
+                     for p in PROFILES.rglob("*") if p.is_file() and not junk(p.relative_to(HERE).as_posix())})
     bad = [f"changed: {k}" for k in rows if k in have and have[k] != rows[k]]
     bad += [f"missing: {k}" for k in rows if k not in have]
     bad += [f"extra: {k}" for k in have if k not in rows]
@@ -232,7 +245,7 @@ def render(values: dict, profile: str | None = None) -> tuple[dict, list]:
     if pdir is not None and (pdir / "files").is_dir():
         layer.update({p.relative_to(pdir / "files").as_posix(): p
                       for p in (pdir / "files").rglob("*") if p.is_file()})
-    layer = {k: v for k, v in layer.items() if Path(k).name != ".DS_Store"}
+    layer = {k: v for k, v in layer.items() if not junk(k)}
     out = {}
     for rel, p in sorted(layer.items()):
         if p.suffix in TEXT_SUFFIXES:
@@ -242,8 +255,8 @@ def render(values: dict, profile: str | None = None) -> tuple[dict, list]:
     applied = []
     if pdir is not None:
         for frag in sorted((pdir / "append").rglob("*")) if (pdir / "append").is_dir() else []:
-            if frag.is_file() and frag.name != ".DS_Store":
-                rel = frag.relative_to(pdir / "append").as_posix()
+            rel = frag.relative_to(pdir / "append").as_posix()
+            if frag.is_file() and not junk(rel):
                 base = out.get(rel, b"").decode("utf-8")
                 out[rel] = (base.rstrip("\n") + "\n" + fill(frag.read_text(encoding="utf-8"), values)).encode("utf-8")
                 applied.append(f"append {rel}")
@@ -277,7 +290,57 @@ def write_lock(target: Path, values: dict, profile: str | None, files: dict) -> 
             "values": {k: v for k, v in values.items() if k != "{{KERNEL_VERSION}}"},
             "seed": sorted(r for r in files if is_seed(r)),
             "files": {r: hashlib.sha256(d).hexdigest() for r, d in sorted(files.items())}}
-    (target / LOCK).write_text(json.dumps(lock, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_whole(target / LOCK, (json.dumps(lock, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def write_whole(path: Path, data: bytes) -> None:
+    """Write through a temp file and a rename: a run killed midway leaves the old file or none, never half of
+    one that every rerun would refuse (review of batch 1)."""
+    tmp = path.with_name(f".{path.name}.install-tmp")
+    tmp.unlink(missing_ok=True)  # a leftover, or a link there: never written through
+    with open(tmp, "xb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+RESUME_KEYS = ("{{OWNER}}", "{{OWNER_ID}}", "{{BRAIN_NAME}}")
+RECORD = ".brain/migrations/0001-kernel-install.md"
+
+
+def finished(target: Path) -> bool:
+    """A record 0001 whose local state is not pending: the install ended and the brain is its owner's.
+    An unreadable record counts as finished, so a doubt never rewrites an owner's files (finding 1)."""
+    try:
+        return "| Local state | pending:" not in (target / RECORD).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
+def resume_values(target: Path, values: dict, profile: str | None) -> dict | None:
+    """The values to render with when the target holds this run's own unfinished install: a lock of this
+    version, profile, owner, owner id and brain name, and no finished record 0001. Its own {{DATE}} and
+    {{PYTHON}} then win, so the files the first run wrote compare equal. None otherwise."""
+    if finished(target):
+        return None
+    try:
+        lock = json.loads((target / LOCK).read_text(encoding="utf-8"))
+        old = lock["values"]
+        ok = (lock.get("version") == values["{{KERNEL_VERSION}}"] and lock.get("profile") == profile
+              and all(old.get(k) == values[k] for k in RESUME_KEYS))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not ok:
+        return None
+    return {**values, **{k: old[k] for k in ("{{DATE}}", "{{PYTHON}}") if isinstance(old.get(k), str)}}
+
+
+def same_bytes(path: Path, data: bytes) -> bool:
+    try:
+        return not path.is_symlink() and path.is_file() and path.read_bytes() == data
+    except OSError:
+        return False
 
 
 def profiles() -> list:
@@ -357,36 +420,56 @@ def main() -> int:
         "{{KERNEL_VERSION}}": version(),
         "{{PYTHON}}": f"{platform.python_version()} ({sys.executable})",
     }
+    resumable = resume_values(target, values, a.profile)
+    if resumable:
+        values = resumable
     files, applied = render(values, pdir.name if pdir is not None else None)
-    extra = [".brain/scope-prefill.md"] if prefill else []
-    conflicts = [rel for rel in sorted(files) + extra if (target / rel).exists()]
-    if conflicts:
+    planned = dict(files)
+    if prefill:
+        planned[".brain/scope-prefill.md"] = prefill.read_text(encoding="utf-8").encode("utf-8")
+    there = [rel for rel in sorted(planned) if (target / rel).exists() or (target / rel).is_symlink()]
+    # A run that stopped partway (local state, git init) resumes: its own files, same bytes, are kept (I1).
+    differ = there if not resumable else [rel for rel in there if not same_bytes(target / rel, planned[rel])]
+    if differ:
         print(json.dumps({"ok": False, "error": "target already has kernel files; nothing written",
-                          "conflicts": conflicts[:50], "conflict_count": len(conflicts)}, indent=1))
+                          "conflicts": differ[:50], "conflict_count": len(differ),
+                          "fix": ("this folder holds a finished install (record 0001 is complete): it is a brain, "
+                                  "kept up to date by its own updater (pangea_update.py), never re-installed; to "
+                                  "bring another brain in, use pangea.py migrate")
+                          if (target / LOCK).is_file() and finished(target) else
+                          ("this folder holds an install with other values: rerun with the first run's "
+                           "--owner, --owner-id, --brain-name, --profile, --timezone and --lead; to bring an "
+                           "existing brain in instead, use pangea.py migrate")
+                          if (target / LOCK).is_file() else
+                          "to bring an existing brain or folder into this kernel, use pangea.py migrate"},
+                         indent=1))
         return 2
-    for rel, data in sorted(files.items()):
+    # The lock first: a run that stops while writing files can then resume (review of batch 1).
+    (target / LOCK).parent.mkdir(parents=True, exist_ok=True)
+    write_lock(target, values, a.profile, files)
+    for rel, data in sorted(planned.items()):
+        if rel in there:
+            continue
         dest = target / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-    write_lock(target, values, a.profile, files)
+        write_whole(dest, data)
     if prefill:
-        (target / ".brain/scope-prefill.md").write_text(prefill.read_text(encoding="utf-8"), encoding="utf-8")
         applied.append("prefill .brain/scope-prefill.md")
     sources = list(files)
     for script in list(target.joinpath(".claude").rglob("*.py")) + list(target.joinpath(".brain/tools").glob("*.py")):
         script.chmod(0o755)
 
     # Local, untracked state: the same code a second computer's clone runs (plan 0.3.64 item 5).
+    # A failure here (a sandbox that refuses settings.local.json) waits as one named step; the install goes on (I2).
     attach_py = target / ".claude/skills/brain-lint/scripts/attach_machine.py"
-    spec = importlib.util.spec_from_file_location("brain_attach_machine", attach_py)
-    attach_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(attach_mod)
     try:
+        spec = importlib.util.spec_from_file_location("brain_attach_machine", attach_py)
+        attach_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(attach_mod)
         attach_mod.attach(target)
-    except (attach_mod.AttachError, OSError) as exc:
-        print(json.dumps({"ok": False, "error": f"kernel written, local state not: {exc}",
-                          "fix": "fix that, then run python3 .claude/skills/brain-lint/scripts/attach_machine.py"}))
-        return 2
+        local_state = "attached"
+    except Exception as exc:  # noqa: BLE001  any failure of this one step: named, the rest still runs
+        local_state = f"pending: {' '.join(str(exc).split()) or type(exc).__name__}"
 
     git = "existing repository"
     if not (target / ".git").exists():  # a brain without Git is not installed: its upkeep commits (round 8, U7)
@@ -439,6 +522,7 @@ schema_version: 1
 | OS | {platform.platform()} |
 | Location | {icloud_hint(target)}; runtime in `.brain/runtime.nosync/` |
 | Git | {git} |
+| Local state | {local_state} |
 | Project lead | {a.lead if a.brain_kind == "shared" else "n/a"} |
 | Profile | {a.profile or "none"}{" (" + "; ".join(applied) + ")" if applied else ""} |
 | Compute budgets | {compute} (`.brain/runtime.nosync/compute/profile.json`) |
@@ -458,11 +542,17 @@ Filled by the model in the first session, with evidence:
 7. A Bash command that prints a synthetic tax code: output shown to the model redacted (patient-data-guard, PostToolUse).
 8. Read of a synthetic `$TMPDIR/probe/sample.fastq` refused (permissions deny).
 """)
-    mig = target / ".brain/migrations/0001-kernel-install.md"
-    mig.write_text(record, encoding="utf-8")
-    ok = all(r["exit"] == 0 for r in results.values())
+    # Only a new or unfinished install gets here (a finished one refuses above): its record is always written,
+    # whole, never half a record that a resume would read as finished.
+    write_whole(target / RECORD, record.encode("utf-8"))
+    ok = all(r["exit"] == 0 for r in results.values()) and local_state == "attached"
+    fix = {} if local_state == "attached" else {
+        "fix": "local state waits: in Terminal, from the brain folder, run "
+               "python3 .claude/skills/brain-lint/scripts/attach_machine.py (or run install.py again)"}
+    resumed = {"resumed": True, "already_there": len(there)} if resumable else {}
     print(json.dumps({"ok": ok, "target": str(target), "kernel": values["{{KERNEL_VERSION}}"],
-                      "files": len(sources), "profile": a.profile, "applied": applied, "git": git, "claude_code": cc,
+                      "files": len(sources), **resumed, "profile": a.profile, "applied": applied, "git": git,
+                      "local_state": local_state, **fix, "claude_code": cc,
                       "location": icloud_hint(target), "compute": compute, **results}, indent=1, ensure_ascii=False))
     return 0 if ok else 1
 

@@ -32,6 +32,8 @@ Due items (each with its owner procedure):
   model-shadow    a family's shadow nights reached a verdict -> canary or hold
   model-canary    a family's 7-day canary window ended -> trust or hold
   model-held      families held by the rollback (briefing only, nothing to run)
+  pangea-review   a Pangea update replaced owner code or let a release failure through
+                  (pangea_update.py review files, 0.3.69) -> daily-journal § Upkeep, judged in context
 (instructions-rewrite: Pangea item 29 G7.)
 (inbox and wiki-curate: the news digest rb-033, kernel 0.3.49.)
 
@@ -48,6 +50,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # "writes nothing": not even __pycache__ for the modules it imports
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "hooks" / "_lib"))
 
 from brain_common import BrainError, find_root, list_journal_dates, load_config, now_local, parse_hhmm  # noqa: E402
@@ -166,6 +169,33 @@ def rewrite_due(cfg: dict, journal_days: list, today: dt.date) -> dict | None:
             "next": (today + dt.timedelta(days=REWRITE_DAYS)).isoformat()}
 
 
+PANGEA_REVIEW = ".brain/runtime.nosync/pangea/review"  # pangea_update.py REVIEW
+REVIEW_NAME_RE = re.compile(r"-(\d{8}-\d{6})(?:-(\d+))?\.json$")  # pangea_update.py review_order
+
+
+def review_order(p: Path) -> tuple:
+    m = REVIEW_NAME_RE.search(p.name)
+    return (m.group(1), int(m.group(2) or 1), p.name) if m else ("", 0, p.name)
+
+
+def pangea_review(root: Path) -> dict | None:
+    """Pangea 0.3.69 R8: open review files an update left (replaced owner code, excused release failures),
+    oldest first; an unreadable file is listed too, so a session looks at it. review/done/ is not read."""
+    folder = root / PANGEA_REVIEW
+    files, count = [], 0
+    for p in sorted(folder.glob("*.json"), key=review_order) if folder.is_dir() else []:
+        try:
+            items = json.loads(p.read_text(encoding="utf-8"))["items"]
+            n = sum(1 for i in items if i.get("status") == "open")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            files.append(p.relative_to(root).as_posix())
+            continue
+        if n:
+            files.append(p.relative_to(root).as_posix())
+            count += n
+    return {"id": "pangea-review", "procedure": "daily-journal", "files": files, "count": count} if files else None
+
+
 def scan(root: Path, today: dt.date, idle_threshold: int, refresh_max: int, curate_every: int = 7) -> dict:
     cfg = load_config(root)
     mode = (cfg.get("upkeep") or {}).get("mode", "autonomous")
@@ -223,6 +253,9 @@ def scan(root: Path, today: dt.date, idle_threshold: int, refresh_max: int, cura
         broken.append("model_watch")
     else:
         due.extend(model_items(models))
+    review = pangea_review(root)
+    if review:
+        due.append(review)
 
     return {"ok": True, "mode": mode, "today": today.isoformat(), "idle_days": idle,
             "after_idle": idle is not None and idle >= idle_threshold,

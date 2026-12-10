@@ -1053,11 +1053,15 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
                         and rel not in dirty and known.get(rel) is not None
                         and not security_text(known[rel][0]) and not security_text(new_files[rel])]
 
+                    copies = {}  # rel -> its .local- copy, as the last trial planned it
+
                     def trial(sel):
                         chg, rows, hl = dict(changes), dict(files), dict(held)
+                        copies.clear()
                         for rel in sel:
                             chg[rel] = new_files[rel]
-                            chg[local_copy(root, rel, stamp, chg)] = known[rel][0]
+                            copies[rel] = local_copy(root, rel, stamp, chg)
+                            chg[copies[rel]] = known[rel][0]
                             rows[rel] = sha(new_files[rel])
                             hl.pop(rel, None)
                         return chg, rows, hl
@@ -1088,6 +1092,9 @@ def _apply_render(root, klock, inst, repo, tag, tmp, env, r, old_profile, new_pr
                             if rel in r[k]:
                                 r[k].remove(rel)
                     r.setdefault("replaced", []).extend(sel)
+                    # 0.3.69 R7: what the next session reviews: each owner copy, and the tests that made R4 act
+                    r["owner_copies"] = {rel: copies[rel] for rel in sel}
+                    r["replace_tests"] = sorted(f"{n} ({d})" for n, d in bad(new_fail) if n != "suite")
                     snap.update((rel, known.get(rel)) for rel in changes if rel not in snap)  # replaced; new copies: None
                     final_fail = fails
                 r["release_failures"] = sorted(f"{n} ({d})" for n, d in final_fail
@@ -1416,8 +1423,71 @@ def write_changes(tree: Path, changes: dict, lock_bytes: bytes) -> None:
     write_file(tree / LOCK, lock_bytes)
 
 
+REVIEW = RUNTIME + "/review"
+OUTCOMES = ("restore-owner", "keep-release", "port-intent", "kernel-bug", "test-fixed")
+
+
+def write_review(root: Path, now: dt.datetime, r: dict) -> str | None:
+    """0.3.69 R7: one review file per applied update that replaced owner code or let a release failure
+    through, for the brain's next session to judge in context ({{OWNER}}, 2026-12-10: a failing test does not
+    prove the code wrong). Never overwrites: -2, -3 ... Returns its path relative to the root."""
+    if r.get("result") != "updated" or not (r.get("replaced") or r.get("release_failures")):
+        return None
+    copies = r.get("owner_copies") or {}
+    tests = sorted(r.get("replace_tests") or [])
+    items = [{"id": f"r{i}", "kind": "replaced", "file": rel, "owner_copy": copies.get(rel), "tests": tests,
+              "status": "open"} for i, rel in enumerate(r.get("replaced") or [], 1)]
+    items += [{"id": f"f{i}", "kind": "release_failure", "test": t, "status": "open"}
+              for i, t in enumerate(sorted(r.get("release_failures") or []), 1)]
+    doc = {"version": r.get("to"), "from": r.get("from"), "commit": r.get("commit"),
+           "at": now.isoformat(timespec="seconds"), "status": "open", "items": items}
+    folder = root / REVIEW
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{r.get('to')}-{now:%Y%m%d-%H%M%S}"
+    tmp = _temp_with(folder, json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    try:
+        n = 1
+        while True:  # whole or absent: a killed write never leaves a half file a scan would list for ever
+            name = f"{stem}.json" if n == 1 else f"{stem}-{n}.json"
+            try:
+                os.link(tmp, folder / name)
+                return f"{REVIEW}/{name}"
+            except FileExistsError:
+                n += 1
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _temp_with(folder: Path, text: str) -> Path:
+    """A new file of its own in folder (never through an existing name or link), not matched by *.json."""
+    fd, name = tempfile.mkstemp(prefix=".", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    return Path(name)
+
+
+REVIEW_NAME_RE = re.compile(r"-(\d{8}-\d{6})(?:-(\d+))?\.json$")
+
+
+def review_order(p: Path) -> tuple:
+    """Oldest first by the stamp in the name (a name sort puts 0.3.100 before 0.3.99, and -2 before the first)."""
+    m = REVIEW_NAME_RE.search(p.name)
+    return (m.group(1), int(m.group(2) or 1), p.name) if m else ("", 0, p.name)
+
+
 def record(root: Path, conf: dict, today: dt.date, now: dt.datetime, r: dict, last: bool = True) -> None:
     state_dir = root / RUNTIME
+    if last:
+        try:  # best effort: the update is committed whatever happens here (R7)
+            rel = write_review(root, now, r)
+        except (OSError, ValueError, TypeError):
+            rel = None
+        if rel:
+            r["review"] = rel
     row = {"at": now.isoformat(timespec="seconds"), **({} if last else {"cmd": "reprofile"}), **r}
     if last:
         (state_dir / "last.json").write_text(json.dumps(row, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -1439,6 +1509,14 @@ def record(root: Path, conf: dict, today: dt.date, now: dt.datetime, r: dict, la
                          ("kept", "dropped by the kernel, kept as edited by the owner (keep or delete)"),
                          ("rejected", "SKIPPED, no trusted signature"))
                         if r[k])
+        if r.get("replaced"):  # 0.3.69 R6
+            copies = r.get("owner_copies") or {}
+            extra += "; replaced by the release text (owner copy kept beside): " + ", ".join(
+                f"{rel} ({copies[rel]})" if copies.get(rel) else rel for rel in r["replaced"])
+        if r.get("release_failures"):
+            extra += "; release tests failing also on a clean install: " + ", ".join(r["release_failures"])
+        if r.get("review"):
+            extra += f"; to review: {r['review']}"
         urgent = f" (urgent fix applied: {r['urgent']})" if r.get("urgent") else ""
         line = (f"- Pangea auto-update{urgent}: kernel {r['from']} → {r['to']}, {n} files{extra}; "
                 f"commit `{r['commit']}`, undo with `git revert {r['commit']}` (observed).")
@@ -1457,6 +1535,90 @@ def record(root: Path, conf: dict, today: dt.date, now: dt.datetime, r: dict, la
     for s in up.get("failed") or []:
         journal_line(root, conf, today, f"- Pangea upgrade step {s['id']} failed: {s['why']}; retried at the next "
                                         f"update (observed).")
+
+
+def open_reviews(root: Path) -> dict:
+    """0.3.69 R9: the open review files (top of the review folder) and their open items."""
+    folder = root / REVIEW
+    out = {"open": [], "unreadable": []}
+    for p in sorted(folder.glob("*.json"), key=review_order) if folder.is_dir() else []:
+        rel = f"{REVIEW}/{p.name}"
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            items = [i for i in doc["items"] if i.get("status") == "open"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            out["unreadable"].append(rel)
+            continue
+        if items:
+            out["open"].append({"file": rel, "version": doc.get("version"), "commit": doc.get("commit"),
+                                "items": items})
+    return out
+
+
+class Refused(Exception):
+    pass
+
+
+def close_review(root: Path, conf: dict, file: str, item: str, outcome: str, note: str,
+                 now: dt.datetime | None = None) -> dict:
+    """0.3.69 R9: record the session's decision on one review item; one journal line; the file moves to
+    review/done/ when nothing is open. Writes nothing else: the session makes the code and test changes."""
+    now = now or dt.datetime.now()
+    folder = (root / REVIEW).resolve()
+    p = Path(file)
+    p = (p if p.is_absolute() else root / p).resolve()
+    if p.parent != folder or p.suffix != ".json" or not p.is_file():
+        raise Refused(f"not an open review file in {REVIEW}: {file}")
+    if outcome not in OUTCOMES:
+        raise Refused(f"outcome must be one of {', '.join(OUTCOMES)}")
+    note = " ".join(note.split())  # one journal line, whatever was pasted
+    if not note:
+        raise Refused("a note saying why is required")
+    base = lock.locks_dir(root)
+    owner = f"pangea-review-{os.getpid()}"
+    try:  # two sessions closing items of one file: one at a time, or one decision is lost
+        lock.acquire(base, "pangea-review", owner=owner, ttl_min=5, pid_bound=True)
+    except lock.LockHeld as exc:
+        raise Refused(f"another session is closing a review item ({exc.info.get('owner')}): retry") from None
+    try:
+        return _close_locked(root, conf, folder, p, file, item, outcome, note, now)
+    finally:
+        lock.release(base, "pangea-review", owner)
+
+
+def _close_locked(root, conf, folder, p, file, item, outcome, note, now) -> dict:
+    if not p.is_file():
+        raise Refused(f"not an open review file in {REVIEW}: {file}")
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        items = doc["items"]
+        hit = [i for i in items if i.get("id") == item]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Refused(f"unreadable review file: {exc}") from None
+    if not hit:
+        raise Refused(f"no item {item!r} in {file}")
+    it = hit[0]
+    if it.get("status") != "open":
+        raise Refused(f"item {item} is already closed ({it.get('status')})")
+    it.update(status=outcome, note=note, closed_at=now.isoformat(timespec="seconds"))
+    done = all(i.get("status") != "open" for i in items)
+    if done:
+        doc["status"] = "closed"
+    os.replace(_temp_with(folder, json.dumps(doc, indent=1, ensure_ascii=False) + "\n"), p)
+    dest = p
+    if done:
+        (folder / "done").mkdir(exist_ok=True)
+        dest = folder / "done" / p.name
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = folder / "done" / f"{p.stem}-{n}.json"
+        os.replace(p, dest)
+    what = it.get("file") or it.get("test") or item
+    journal_line(root, conf, now.date(), f"- Pangea review {doc.get('version')} {what}: {outcome}, "
+                                         f"{note} (observed).")
+    return {"ok": True, "file": dest.relative_to(root.resolve()).as_posix(), "item": item, "status": outcome,
+            "closed": done}
 
 
 def main(argv=None) -> int:
@@ -1480,10 +1642,27 @@ def main(argv=None) -> int:
     which = rp.add_mutually_exclusive_group(required=True)
     which.add_argument("--profile", help="the release's profile to switch to (e.g. personal, company)")
     which.add_argument("--no-profile", action="store_true", help="the plain kernel, no profile")
-    for p in (run_p, st, co, rp):
+    rv = sub.add_parser("review", help="the open review items an update left (0.3.69)")
+    rc = sub.add_parser("review-close", help="record the decision on one review item (0.3.69)")
+    rc.add_argument("file", help="the review file, relative to the brain root")
+    rc.add_argument("--item", required=True)
+    rc.add_argument("--outcome", required=True, help=", ".join(OUTCOMES))
+    rc.add_argument("--note", required=True, help="why, in one line")
+    for p in (run_p, st, co, rp, rv, rc):
         p.add_argument("--root", default=str(Path(__file__).resolve().parents[4]))
     a = ap.parse_args(argv)
     root = Path(a.root).resolve()
+    if a.cmd == "review":
+        print(json.dumps(open_reviews(root), indent=1, ensure_ascii=False))
+        return 0
+    if a.cmd == "review-close":
+        try:
+            r = close_review(root, read_conf(root), a.file, a.item, a.outcome, a.note)
+        except Refused as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 2
+        print(json.dumps(r, ensure_ascii=False))
+        return 0
     if a.cmd == "reprofile":
         r = reprofile(root, None if a.no_profile else a.profile)
         print(json.dumps(r, indent=1, ensure_ascii=False))

@@ -110,7 +110,7 @@ class TestLock(unittest.TestCase):
     def test_in_process_callers_bind_their_locks(self):
         # these callers take and release the lock in one process: a crash there must not block for the TTL
         scripts = SRC / ".claude/skills"
-        for rel, n in (("daily-journal/scripts/pangea_update.py", 3), ("brain-prune/scripts/prune_apply.py", 1)):
+        for rel, n in (("daily-journal/scripts/pangea_update.py", 4), ("brain-prune/scripts/prune_apply.py", 1)):
             text = (scripts / rel).read_text(encoding="utf-8")
             self.assertEqual(text.count("lock.acquire("), n, rel)
             self.assertEqual(text.count("pid_bound=True"), n, rel)

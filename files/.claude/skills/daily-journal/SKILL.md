@@ -223,6 +223,27 @@ grading).
     `.brain/evals/README.md` § Model moves → `trust` or `stage … held`.
     `model-held`: nothing to run; the briefing names the held family once
     a week. One Log line per decision.
+  - `pangea-review`: a Pangea update finished by replacing owner code
+    with the release text, or let through a test the release itself
+    fails. A failing test does not prove the code wrong, so judge each
+    open item (`python3 .claude/skills/daily-journal/scripts/pangea_update.py review`)
+    in context before acting: read the `owner_copy`, the release text
+    (`git show <commit>`), the failing tests and what they assert, then:
+    the test was too specific or wrong: put the owner's version back from
+    `owner_copy`, fix the test locally, run it, outcome `restore-owner`;
+    the owner's code no longer fits the release: keep the release text,
+    `keep-release`, or carry the owner's intent onto it, `port-intent`; a
+    failing test fixed locally: `test-fixed`; the release itself is wrong:
+    `kernel-bug`, and where the shared diary is on, one diary entry kind
+    `problem` naming version, file and test (otherwise one briefing line).
+    Delete the `.local-` copy after `restore-owner` or `port-intent` (git
+    keeps it). Close each item with
+    `pangea_update.py review-close <file> --item <id> --outcome <outcome> --note "<why>"`,
+    which writes the journal line. Replaced files are never hooks,
+    security code, settings, rules or user data. A failing test of a
+    guard, a hook, permissions or the sandbox is never `test-fixed` or
+    `restore-owner` by loosening its assertions: treat it as `kernel-bug`
+    and name it in the briefing. Otherwise nothing is asked to the owner.
   - `broken` scripts: one outbox item for the lead.
   - `after_idle`: the briefing opens with one line of welcome back.
 

@@ -1,6 +1,6 @@
-# Brain kernel 0.3.68
+# Brain kernel 0.3.69
 
-Exported 2026-12-10 from the origin brain `ad7b03da`. Install: `python3 install.py --target <brain folder> --owner <Name> --brain-name <name> --profile company|personal` (or `--brain-kind personal|shared` without a profile; see `install.py --help`).
+Exported 2026-12-10 from the origin brain `a1707d54`. Install: `python3 install.py --target <brain folder> --owner <Name> --brain-name <name> --profile company|personal` (or `--brain-kind personal|shared` without a profile; see `install.py --help`).
 
 | File | sha256[:12] |
 |---|---|
@@ -133,7 +133,7 @@ Exported 2026-12-10 from the origin brain `ad7b03da`. Install: `python3 install.
 | `.brain/evals/hooks/test_lint_mutation_extra.py` | 37dfce60574b |
 | `.brain/evals/hooks/test_lints.py` | 7f2dfe0f8e7b |
 | `.brain/evals/hooks/test_lints_mcp_extra.py` | b5c122d59d0f |
-| `.brain/evals/hooks/test_lock.py` | 2e9ffb007f25 |
+| `.brain/evals/hooks/test_lock.py` | 77e7e77092ff |
 | `.brain/evals/hooks/test_lock_extra.py` | c5edd21112dd |
 | `.brain/evals/hooks/test_log_trim.py` | 83d9a25682fa |
 | `.brain/evals/hooks/test_memory_archive.py` | 8c2ceee75ff1 |
@@ -163,6 +163,8 @@ Exported 2026-12-10 from the origin brain `ad7b03da`. Install: `python3 install.
 | `.brain/evals/hooks/test_night_topics_unit.py` | fa09788f8885 |
 | `.brain/evals/hooks/test_night_triage_mut_extra.py` | d7f31495e345 |
 | `.brain/evals/hooks/test_nudge.py` | e4dd25fe6f55 |
+| `.brain/evals/hooks/test_pangea_review_0369.py` | b7116f93af8b |
+| `.brain/evals/hooks/test_pangea_review_0369_mutants.py` | b2528299d295 |
 | `.brain/evals/hooks/test_pangea_update.py` | 0caf85f6684b |
 | `.brain/evals/hooks/test_pangea_update_base.py` | 7bbe5cff002d |
 | `.brain/evals/hooks/test_pangea_update_extra.py` | 36270c2e6bee |
@@ -210,7 +212,7 @@ Exported 2026-12-10 from the origin brain `ad7b03da`. Install: `python3 install.
 | `.brain/memory-policy.md` | 7b4b628f8d86 |
 | `.brain/migrations/.gitkeep` | e3b0c44298fc |
 | `.brain/references/cross-brain.md` | 45526672ea09 |
-| `.brain/references/kernel-origin.md` | 21d1ca9ec6b8 |
+| `.brain/references/kernel-origin.md` | 5bd6329ccc68 |
 | `.brain/references/llm-wiki.md` | a8caaed62597 |
 | `.brain/risk-profile.md` | ff88dcb66c33 |
 | `.brain/schema.md` | efa535258795 |
@@ -294,17 +296,17 @@ Exported 2026-12-10 from the origin brain `ad7b03da`. Install: `python3 install.
 | `.claude/skills/capability-assessment/references/agent-design.md` | a8d381d2f949 |
 | `.claude/skills/capability-assessment/scripts/skill_usage.py` | 39d8abb5f624 |
 | `.claude/skills/challenge/SKILL.md` | 80f48ff0cf9a |
-| `.claude/skills/daily-journal/SKILL.md` | 9f2ca9cc39ca |
+| `.claude/skills/daily-journal/SKILL.md` | 8eeb50dc5f49 |
 | `.claude/skills/daily-journal/pangea-signers` | 4bf546be68e5 |
 | `.claude/skills/daily-journal/scripts/brain_push.py` | 2e98480392e7 |
 | `.claude/skills/daily-journal/scripts/diary_entry.py` | 6b2621199b58 |
 | `.claude/skills/daily-journal/scripts/journal_state.py` | 85ee43cf6365 |
 | `.claude/skills/daily-journal/scripts/log_trim.py` | 8615b6d84904 |
 | `.claude/skills/daily-journal/scripts/model_watch.py` | f4ebda83a30d |
-| `.claude/skills/daily-journal/scripts/pangea_update.py` | 3e07c80173b6 |
+| `.claude/skills/daily-journal/scripts/pangea_update.py` | 514c9994b24b |
 | `.claude/skills/daily-journal/scripts/storage_scan.py` | e579568eb6db |
 | `.claude/skills/daily-journal/scripts/upgrade_steps.py` | f500668cfcf2 |
-| `.claude/skills/daily-journal/scripts/upkeep_scan.py` | e9fe788103bd |
+| `.claude/skills/daily-journal/scripts/upkeep_scan.py` | 21f8b5c57428 |
 | `.claude/skills/decision-panel/SKILL.md` | 44b14abff51a |
 | `.claude/skills/deep-study/SKILL.md` | 10c40c73ccbf |
 | `.claude/skills/deep-study/scripts/research_fetch.py` | a4651957ddf3 |
