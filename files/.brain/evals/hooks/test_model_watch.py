@@ -174,6 +174,8 @@ class CheckTest(WatchCase):
         self.assertEqual(self.run_watch("check")["families_in_use"], [])
         self.set_night("live", "haiku")
         self.assertEqual(self.run_watch("check")["families_in_use"], ["haiku"])
+        self.f.set_config("night", {"model": "haiku"})  # absent mode: shadow (0.3.70 R1.1)
+        self.assertEqual(self.run_watch("check")["families_in_use"], ["haiku"])
 
     def test_sonnet_move_seen_through_probe(self):
         self.probe(["claude-sonnet-5-5"])

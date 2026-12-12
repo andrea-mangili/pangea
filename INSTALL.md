@@ -28,7 +28,22 @@ any other path, and on any write to the home folder.
   only when a check fails, for a look.
 - `<parent>/retired/<name>-old/`: the old folder, moved there whole by the swap
   (a free name: `-old-2` and so on if taken).
-- `<parent>/.pangea-swap.lock`: only while a swap runs.
+- `<parent>/retired/<name>-pangea-failed-<time>/` (or `-stale-`): a new brain from
+  an earlier run that ended without a migration (a failed check, or new commits in
+  the old folder at the swap), moved there whole with its report and log. The run
+  then applies again by itself. Once a later run of the same old folder ends
+  migrated, Pangea deletes the moved brain and keeps the report and the log.
+  A moved brain that was changed after its run ended, before or after the move,
+  or whose run was killed before it ended, is kept and never deleted: it may
+  hold the owner's work.
+- `<parent>/<name>-pangea.pangea-jobs.json`: only between a stop and a restart
+  of the launchd jobs; a run that was killed leaves it, and the next run starts
+  those jobs again and removes it.
+- `<parent>/.<name>-pangea.migrate.lock/`: only while a migration of that folder
+  runs, so two runs never write the same new brain; a lock whose process is gone
+  is taken over by the next run.
+- `<parent>/.pangea-swap.lock`: only while a swap runs; a lock left by a swap that
+  crashed is taken over by the next one.
 
 Outside `<parent>`: the system temporary folder, for copies it deletes itself;
 launchd, whose jobs that run from the old folder are stopped and started again
@@ -47,26 +62,37 @@ and the shell profile are never written.
      skills) or `company` (a shared project brain). There is no default: ask.
      A work or research brain that fits neither installs with no profile and
      `--brain-kind personal` (one owner) or `--brain-kind shared` (a team) in
-     place of `--profile`;
-   - whether the brain should learn from finished sessions by itself (the
-     night job): once a day, at the first session, it reads the day before's
-     sessions and writes lessons into memory and skill `lessons.md` files,
-     one commit each time, undone with `git revert`. It uses the owner's
-     Claude login, capped at 1 USD a run (2 USD on the weekly run). Default:
-     no.
+     place of `--profile`.
+
+   Tell the owner, without asking, that the brain learns from finished
+   sessions by itself (the night job), on by default: once a day, at the
+   first session, it reads the day before's sessions and writes lessons into
+   memory and skill `lessons.md` files, one commit each time, undone with
+   `git revert`. It uses the owner's Claude login, capped at 1 USD a run
+   (2 USD on the weekly run), and needs the `claude` command on the PATH.
+   The first nights only write a report; after two good ones the brain
+   turns the night job live by itself. Once a week a read-only
+   `/doctor prompt-audit` (budget cap 1 USD) feeds the next session's
+   instruction pruning. Only if the owner says no, set
+   `"night": {"mode": "off"}` in the JSON block of
+   `<folder>/.brain/config.md` after step 3.
 2. Check the package, writing nothing:
    `python3 install.py --check`
    Stop and report if it fails: the download is incomplete or altered.
 3. Install:
    `python3 install.py --target <folder> --owner "<Name>" --brain-name <name> --timezone <zone> --profile <profile>`
-   It runs the brain's tests and lint at the end (a few minutes). Stop and
-   report the output tail if it fails.
-   If the owner said yes to the night job, set
-   `"night": {"mode": "shadow", "prompt_audit": true}` in the JSON block of
-   `<folder>/.brain/config.md`: the first nights only write a report, and the
-   brain's opening proposes `live` after one to three good ones; once a week
-   a read-only `/doctor prompt-audit` (budget cap 1 USD) feeds the next
-   session's instruction pruning.
+   It runs the brain's tests and lint at the end (a few minutes) and makes the
+   brain's first Git commit (local, no remote). `"ok": true` can come with
+   `release_failures`: tests the release itself fails here. Each is an open
+   review item the brain's first session analyses and fixes, so tell the owner
+   and go on. With `"ok": false`, apply the `fix` line if it is inside the
+   folder, then run the same command again: it resumes where it stopped.
+   Otherwise stop and report the output tail.
+
+   Daily use: `good morning` or `buongiorno` opens the journal; a message
+   ending in `good night` or `buonanotte` closes it. Both languages always
+   work; the hooks' messages follow `conversation_language` (`en` or `it`) in
+   `.brain/config.md`.
 4. Check the new brain's health, read-only:
    `python3 <folder>/.claude/skills/brain-lint/scripts/doctor.py --root <folder>`
    Each WARN or FAIL comes with a `fix:` line. Apply only fixes inside the

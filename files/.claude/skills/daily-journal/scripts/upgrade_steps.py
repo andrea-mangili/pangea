@@ -25,6 +25,9 @@ Steps:
   memories to <memory>/archive/, <memory>/README.md, and
   <memory>/candidates/.gitkeep removed when that folder holds nothing else
   (other files are kept and named).
+- `0.3.70-conversation-language`: writes `"conversation_language": "it"` in
+  `.brain/config.md` when the key is absent (hooks spoke Italian before 0.3.70);
+  a present value is never changed.
 
 Usage: upgrade_steps.py run [--dry-run] [--root DIR]
 Prints one JSON object; exit 0 unless the arguments are wrong.
@@ -35,6 +38,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -166,7 +170,60 @@ def undo(root: Path, touched: list) -> None:
             (root / rel).unlink(missing_ok=True)
 
 
-STEPS = [("0.3.64-memory-layout", memory_layout)]
+CONFIG = ".brain/config.md"
+CONFIG_BLOCK_OPEN_RE = re.compile(r"```json brain-config[ \t]*\n\{[ \t]*\n")
+CONFIG_BLOCK_RE = re.compile(r"```json brain-config[ \t]*\n(.*?)\n```", re.S)
+
+
+def key_came_with_update(root: Path) -> bool:
+    """True when the newest auto-update added the key itself: the updater merges the release's config
+    template ("en") before the steps run. Its restore tag `pangea-before-v<version>` holds the config
+    as it was: no key there means the owner never chose a language."""
+    tags = git(root, "tag", "--list", "pangea-before-v*", "--sort=-version:refname", check=False).stdout.split()
+    if not tags:
+        return False
+    old = git(root, "show", f"{tags[0]}:{CONFIG}", check=False)
+    m = CONFIG_BLOCK_RE.search(old.stdout) if old.returncode == 0 else None
+    return bool(m) and "conversation_language" not in json.loads(m.group(1))
+
+
+def conversation_language(root: Path, dry: bool, touched: list) -> dict:
+    """0.3.70: a brain made before the key existed ran Italian hooks; write "it" so it keeps them.
+    A present value (any value) is never changed. The config is edited as text (one line added),
+    so the rest of the file stays byte-identical."""
+    if changed_under(root, CONFIG):
+        raise Wait(f"uncommitted changes in {CONFIG} (a session's work)")
+    path = root / CONFIG
+    text = path.read_text(encoding="utf-8")
+    m = CONFIG_BLOCK_RE.search(text)
+    if not m:
+        raise Wait(f"no brain-config block in {CONFIG}")
+    current = json.loads(m.group(1))
+    opening = CONFIG_BLOCK_OPEN_RE.search(text)
+    if "conversation_language" in current:
+        line = '  "conversation_language": "en",\n'
+        if current["conversation_language"] != "en" or not key_came_with_update(root) or text.count(line) != 1:
+            return {"paths": [], "notes": ["conversation_language already set, left as it is"]}
+        new = text.replace(line, line.replace('"en"', '"it"'))
+        if dry:
+            return {"paths": [CONFIG], "notes": ['conversation_language set to "it" on the real run']}
+        touched.append(CONFIG)
+        path.write_text(new, encoding="utf-8")
+        return {"paths": [CONFIG], "notes": ['conversation_language set to "it": the update brought "en" to a '
+                                             "brain whose hooks spoke Italian before 0.3.70"]}
+    if not opening:
+        raise RuntimeError(f"brain-config block in {CONFIG} does not start with a bare '{{' line")
+    new = text[:opening.end()] + '  "conversation_language": "it",\n' + text[opening.end():]
+    json.loads(CONFIG_BLOCK_RE.search(new).group(1))  # still valid JSON, or the step fails untouched
+    if dry:
+        return {"paths": [CONFIG], "notes": ['conversation_language set to "it" on the real run']}
+    touched.append(CONFIG)
+    path.write_text(new, encoding="utf-8")
+    return {"paths": [CONFIG], "notes": ['conversation_language set to "it" (the hooks spoke Italian before 0.3.70)']}
+
+
+STEPS = [("0.3.64-memory-layout", memory_layout),
+         ("0.3.70-conversation-language", conversation_language)]
 
 
 def read_done(root: Path) -> dict:

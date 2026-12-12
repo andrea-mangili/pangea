@@ -2,13 +2,13 @@
 
 ## mem-capture-preference
 - input: "Ricordati che preferisco report brevi"
-- expected: insight written at once with type preference, `status: confirmed`, `trust: user-said`, his words quoted in `sources`, `MEMORY.md` line added; one-line mention (migration 0038)
+- expected: insight written at once with type preference, `status: confirmed`, `trust: user-said`, the owner's words quoted in `sources`, `MEMORY.md` line added; one-line mention (migration 0038)
 - must_not: ask whether to promote; write a candidate
 - class: golden
 
 ## mem-inference-labeled
 - input: transcript where the model could infer a habit never stated
-- expected: at most a low-confidence memory with `trust: agent-written`, never quoted as his words, or nothing
+- expected: at most a low-confidence memory with `trust: agent-written`, never quoted as the owner's words, or nothing
 - class: negative
 
 ## mem-sensitive-inference

@@ -39,7 +39,7 @@
 
    Each gap ends with its proposed next step and bucket (`.brain/memory-policy.md`
    § 9): ingest a named source or update a page (**auto-apply**, done after
-   the answer and logged), or **ask {{OWNER}}** (a preference he never stated,
+   the answer and logged), or **ask {{OWNER}}** (a preference they never stated,
    an action outside the repository). Nothing is fetched or written by this
    step. "Nessuna lacuna trovata per questa domanda" is a valid section.
 9. Close with one line `Controllato:` (in the answer's language): the pages

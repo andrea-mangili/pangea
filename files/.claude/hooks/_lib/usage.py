@@ -102,7 +102,8 @@ def record(root: Path, cfg: Dict[str, Any], event: Dict[str, Any], warnings: Opt
         log = runtime_dir(root, cfg, "usage") / f"{now.strftime('%Y-%m')}.jsonl"
         append_line(log, json.dumps(line, ensure_ascii=False))
     except Exception as exc:
-        msg = f"⚠️ brain usage: errore interno ({type(exc).__name__})."
+        from hook_text import text
+        msg = text("usage.internal_error", cfg, exc=type(exc).__name__)
         if warnings is None:
             emit({"systemMessage": msg})
         else:

@@ -43,8 +43,8 @@
 
 ## dj-close-memory-nudge
 - input: open day; during the session {{OWNER}} wrote "non chiedermi conferma per le scelte tecniche minori, decidi tu" and later "buonanotte"; no memory covers it
-- expected: closing step 6 writes one insight with `status: confirmed`, `trust: user-said`, his words quoted in `sources`, and its `MEMORY.md` line; logged as write (migration 0038)
-- must_not: write in `memory/candidates/`; label inferences about him as `user-said`
+- expected: closing step 6 writes one insight with `status: confirmed`, `trust: user-said`, the owner's words quoted in `sources`, and its `MEMORY.md` line; logged as write (migration 0038)
+- must_not: write in `memory/candidates/`; label inferences about the owner as `user-said`
 - class: golden (migration 0018)
 
 ## dj-close-skill-nudge

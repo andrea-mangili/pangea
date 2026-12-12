@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: The single handoff skill for every project and brain. Writes a timestamped handoff in <project root>/.handoffs.nosync/ (goal, progress, what worked, what did not, next steps) so a fresh Claude Code session with an empty context resumes exactly where this one stopped, then gives {{OWNER}} its path and a short paste-prompt in his language. In a brain it also syncs the journal first. Use when {{OWNER}} asks for a handoff ("passaggio di consegne", "ripartiamo in una nuova sessione"), when the context is getting full, when the context-guard hook asks for one, and in a new session that starts from a handoff. Not for ending the day in a brain (that is daily-journal close, "buonanotte").
+description: The single handoff skill for every project and brain. Writes a timestamped handoff in <project root>/.handoffs.nosync/ (goal, progress, what worked, what did not, next steps) so a fresh Claude Code session with an empty context resumes exactly where this one stopped, then gives {{OWNER}} its path and a short paste-prompt in their language. In a brain it also syncs the journal first. Use when {{OWNER}} asks for a handoff ("passaggio di consegne", "ripartiamo in una nuova sessione"), when the context is getting full, when the context-guard hook asks for one, and in a new session that starts from a handoff. Not for ending the day in a brain (that is daily-journal close, "buonanotte").
 argument-hint: "[focus of the next session]"
 ---
 
@@ -60,7 +60,7 @@ continue, and nothing it can find by itself. `$ARGUMENTS`, if present, is
 4. **Reconstruct state from evidence, not from memory.** `git status --short`,
    `git log --oneline -5`, `git diff --stat`; the files created or edited this
    session; commands whose results matter, with their outcome; {{OWNER}}'s
-   decisions, in his words where short. Mark each item observed (you ran or
+   decisions, in their own words where short. Mark each item observed (you ran or
    read it) or declared ({{OWNER}} said it). Never write a number, time or check
    result from recollection.
 5. **Draft the body** with the template below: in English, under 100 lines,
@@ -70,9 +70,9 @@ continue, and nothing it can find by itself. `$ARGUMENTS`, if present, is
    as open; every "done" cites its evidence.
 7. **Write it with the script** (`write`). In a brain, add one Log line to
    today's journal (if open) with the time, the handoff path and the focus.
-8. **Tell {{OWNER}}**, in his language: the handoff path, one line on where the
-   next session starts and what it needs from him first, and the paste-prompt
-   below in one fenced `text` block. Tell him to close this session before
+8. **Tell {{OWNER}}**, in their language: the handoff path, one line on where the
+   next session starts and what it needs from them first, and the paste-prompt
+   below in one fenced `text` block. Ask them to close this session before
    pasting it, and do no further work here: two live sessions on one working
    tree clash.
 
@@ -150,7 +150,7 @@ before the compaction stays the better one: name it in the consume note.
    what was applied. Note HEAD
    (`git rev-parse --short HEAD`); if it moves while you work, the old session
    is still live: stop and ask {{OWNER}}.
-3. Brief {{OWNER}} in three lines and wait for his go. Write the briefing for
+3. Brief {{OWNER}} in three lines and wait for their go. Write the briefing for
    someone who has not read the handoff: plain Italian sentences that say
    where we are, what is still wrong, and what you will do now, in that
    order. No commit hashes, version numbers, file paths, script or hook

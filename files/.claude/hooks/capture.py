@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 from brain_common import BrainError, emit, find_root, load_config, read_stdin_json  # noqa: E402
 from brain_common import is_cloud  # noqa: E402
 import observations  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 
 def main() -> int:
@@ -39,9 +40,9 @@ def main() -> int:
             if block:
                 emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": block}})
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain capture: {exc}; osservazione non registrata."})
+        emit({"systemMessage": text("capture.error", safe_config(), exc=exc)})
     except Exception as exc:
-        emit({"systemMessage": f"⚠️ brain capture: errore interno ({type(exc).__name__}); osservazione non registrata."})
+        emit({"systemMessage": text("capture.internal_error", safe_config(), exc=type(exc).__name__)})
     return 0
 
 

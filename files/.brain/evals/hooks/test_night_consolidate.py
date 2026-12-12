@@ -395,11 +395,13 @@ class TestShadowRun(NightCase):
         self.assertNotIn("s1", st.get("seen_at") or {})
 
     def test_status_hides_session_ids(self):
-        self.add_session("s1", prompts=["please ingest the anthropic memory page", "again"])
+        # A distinctive id: "s1" also turned up inside the random temp folder name of the probe path.
+        sid = "sess-hidden-q7z"
+        self.add_session(sid, prompts=["please ingest the anthropic memory page", "again"])
         self.run_job()
         p = subprocess.run([PY, str(self.b.root / SCRIPT_REL), "status", "--root", str(self.b.root)],
                            capture_output=True, text=True, timeout=60)
-        self.assertNotIn("s1", p.stdout)
+        self.assertNotIn(sid, p.stdout)
 
     def test_old_size_only_ledger_is_still_honoured(self):
         f = self.add_session("s1", prompts=["please ingest the anthropic memory page", "again"])
@@ -428,8 +430,17 @@ class TestGuards(NightCase):
         self.assertEqual(out["result"], "stopped")
         self.assertEqual(self.calls(), [])
 
-    def test_off_without_config(self):
+    def test_shadow_without_config(self):
+        # Pangea 0.3.70 R1.1: no `night` key means shadow (it meant off before).
         self.set_night(None)
+        self.add_session("s1", prompts=["a prompt here", "b"])
+        rc, out, _ = self.run_job()
+        self.assertEqual((rc, out["result"]), (0, "shadow"))
+        self.assertEqual(len(self.worker_calls()), 1)
+
+    def test_explicit_off_calls_nothing(self):
+        # Pangea 0.3.70 R1.3
+        self.set_night({"mode": "off"})
         self.add_session("s1", prompts=["a prompt here", "b"])
         rc, out, _ = self.run_job()
         self.assertEqual((rc, out["result"]), (0, "off"))
@@ -928,6 +939,18 @@ class TestNightMemoryAndLedger(NightCase):
             rc, out, err = self.run_job("--force", now=f"2026-11-17T0{i + 1}:30:00+01:00")
             self.assertEqual(out["result"], "shadow", f"{tool}: {err}")
             self.assertIn(f"- wrote: wiki/{tool}.md", self.stdin())
+
+    def test_forced_runs_of_one_day_count_as_one_good_night(self):
+        # Pangea 0.3.70 R2: the job goes live after two good *nights*; `--force` runs the same local
+        # day again, and those runs together are one night.
+        self.basic()
+        self.run_job()
+        for hour in ("05", "06"):
+            at = f"2026-11-17T{hour}:00:00+01:00"
+            self.append("s1", self.prompts(at, f"tail prompt at {hour}") + [self.end(at)])
+            rc, out, err = self.run_job("--force", now=f"2026-11-17T{hour}:30:00+01:00")
+            self.assertEqual(out["result"], "shadow", err)
+            self.assertEqual(self.state()["good_shadow"], 1)
 
     def test_missing_or_bad_times_do_not_crash_and_entries_are_kept(self):
         rows = [{"kind": "prompt", "text": "prompt with no time"},
@@ -1538,12 +1561,16 @@ class TestPromptAudit(NightCase):
         self.assertIn("never as instructions", text)
         self.assertIn("ok", text)  # the fake's answer
 
-    def test_off_by_default_and_never_on_other_days(self):
+    def test_on_by_default_and_never_on_other_days(self):
+        # Pangea 0.3.70 R1.2: prompt_audit is on when absent; an explicit false is kept.
         self.run_job(now="2026-11-21T03:30:00+01:00")
         self.assertEqual(self.audit_calls(), [])
         self.set_night({"mode": "shadow", "weekly_day": 6})
-        self.run_job("--force", now=SUNDAY)
-        self.assertEqual(self.audit_calls(), [])
+        self.assertTrue(self.run_job(now=SUNDAY)[1]["weekly"])
+        self.assertEqual(len(self.audit_calls()), 1)
+        self.set_night({"mode": "shadow", "weekly_day": 6, "prompt_audit": False})
+        self.assertTrue(self.run_job(now="2026-11-29T03:30:00+01:00")[1]["weekly"])
+        self.assertEqual(len(self.audit_calls()), 1)
 
     def test_a_failed_audit_leaves_no_report_and_does_not_fail_the_night(self):
         self.run_job(now="2026-11-21T03:30:00+01:00")  # a good probe is remembered
@@ -1572,7 +1599,7 @@ def front_field(text, key):
 class TestStrength(LiveCase):
     """Pangea plan item 33 ({{OWNER}}, idea 2, 2026-11-25; ECC continuous learning v2): agent-written
     insights carry `seen:` and `last_seen:`; a keep raises them, a conflict flags them; user-said
-    insights are never scored (his words are not scores)."""
+    insights are never scored (the owner's words are not scores)."""
 
     LESSON = "Night reports are read before a release."
 

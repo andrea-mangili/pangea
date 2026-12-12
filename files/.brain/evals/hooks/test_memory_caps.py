@@ -309,7 +309,7 @@ class TestMemoryCaps(LintCase):
 
     def test_an_agent_written_entry_seen_again_stays_longer(self):
         """Pangea plan item 33: an agent-written insight's `last_seen` renews it, and on equal dates
-        the one seen more often stays; user-said entries keep their dates (his words are not scores)."""
+        the one seen more often stays; user-said entries keep their dates (the owner's words are not scores)."""
         w = self.f.w
 
         def agent(stem, reviewed, seen=None, last_seen=None):

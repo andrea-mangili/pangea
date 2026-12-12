@@ -87,12 +87,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "terminal_punctuation": [".", "!", "?", "…", ","],
         "terminal_allow_emoji": True,
         "terminal_allow_emoticons": [":)", ":-)", ";)", ";-)", ":*", "<3"],
-        "open_leading_interjections": ["ciao", "ehi", "hey", "ok", "allora"],
-        "reminder_text": (
-            "Hai aperto una nuova giornata? Non mi hai detto: "
-            "'Buongiorno, apriamo il giornale'?"
-        ),
-        "goal_question": "Qual è l'obiettivo della sessione di oggi?",
+        "open_leading_interjections": ["ciao", "ehi", "hey", "ok", "allora", "hi", "hello", "so", "well"],
+        # reminder_text and goal_question: unset here; without a config value the
+        # catalog text of the effective language is used (hook_text, 0.3.70).
     },
     "memory_context": {
         "memory_max_lines": 200, "memory_max_bytes": 25000,

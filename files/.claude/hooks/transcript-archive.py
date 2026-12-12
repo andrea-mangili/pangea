@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 from brain_common import emit, find_root, load_config, log_hook_error, read_stdin_json  # noqa: E402
 import transcripts  # noqa: E402
 import usage  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 
 def main() -> int:
@@ -34,9 +35,9 @@ def main() -> int:
         failures = transcripts.archive(root, cfg, event.get("transcript_path"), started)
         transcripts.prune(root, cfg)
         if failures:
-            warnings.append(f"⚠️ brain transcripts: {failures} file non archiviati.")
+            warnings.append(text("transcripts.not_archived", cfg, n=failures))
     except Exception as exc:
-        warnings.append(f"⚠️ brain transcripts: errore interno ({type(exc).__name__}).")
+        warnings.append(text("transcripts.internal_error", safe_config(), exc=type(exc).__name__))
     if warnings:  # one JSON object on stdout; each warning still reaches the hook-error log
         for w in warnings[1:]:
             log_hook_error(w[len("⚠️ brain "):].split(":", 1)[0], w)

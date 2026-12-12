@@ -1,9 +1,8 @@
 # inbox
 
-Metti qui qualsiasi file vuoi portare nel brain: un report, un PDF,
-un'immagine, una nota.
+Put here any file you want in the brain: a report, a PDF, an image, a note.
 
-Alla sessione dopo il brain lo sistema e ti dice in una riga dove l'ha
-messo. Se serve una cartella nuova, prima te lo chiede.
+At the next session the brain files it and tells you in one line where it
+went. If it needs a new folder, it asks you first.
 
-(Il contenuto di questa cartella non va su git; solo questo file.)
+(The content of this folder does not go to Git; only this file does.)

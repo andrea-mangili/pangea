@@ -554,7 +554,7 @@ class TestMemoryContext(BrainTestCase):
         big = "\n".join(f"- line {i}" for i in range(400))
         (self.b.root / "memory/MEMORY.md").write_text(big, encoding="utf-8")
         rc, out, _ = self.start()
-        self.assertIn("truncated", out["systemMessage"])
+        self.assertIn("tagliato", out["systemMessage"])
         self.assertIn("- line 199", ctx(out))
         self.assertNotIn("- line 200", ctx(out))
 
@@ -572,7 +572,7 @@ class TestMemoryContext(BrainTestCase):
         self.assertIn("working.md line 0000", c)
         self.assertRegex(c, r"read memory/MEMORY\.md from line \d+")
         self.assertRegex(c, r"read memory/working\.md from line \d+")
-        self.assertIn("truncated", out["systemMessage"])
+        self.assertIn("tagliato", out["systemMessage"])
 
     def test_rb026_budget_counts_characters_and_holds_with_a_full_inbox(self):
         self.fill("MEMORY.md", 9000)
@@ -590,7 +590,7 @@ class TestMemoryContext(BrainTestCase):
         rc, out, _ = self.start()
         lines = (self.b.root / "memory/working.md").read_text(encoding="utf-8").splitlines()
         self.assertIn(lines[-1], ctx(out))
-        self.assertNotIn("truncated", out.get("systemMessage", ""))
+        self.assertNotIn("tagliato", out.get("systemMessage", ""))
 
     def test_near_budget_warns_model_and_owner_before_the_cut(self):
         """the news digest 2026-11-08: know the threshold is near before the end is lost."""
@@ -746,7 +746,7 @@ class TestMemoryContext(BrainTestCase):
             os.symlink(outside, self.b.root / "memory/MEMORY.md")
             rc, out, _ = self.start()
             self.assertNotIn("EVIL-OUTSIDE-CONTENT", ctx(out))
-            self.assertIn("refused", out["systemMessage"])
+            self.assertIn("rifiutato", out["systemMessage"])
         finally:
             shutil.rmtree(outside.parent, ignore_errors=True)
 

@@ -29,6 +29,7 @@ from brain_common import (  # noqa: E402
 from brain_common import is_cloud  # noqa: E402
 from journal_triggers import classify  # noqa: E402
 from approvals import is_task_notification  # noqa: E402
+from hook_text import config_text, safe_config, text  # noqa: E402
 
 TAG = "brain journal-trigger (deterministic hook)"
 
@@ -80,9 +81,9 @@ def handle_open(root, cfg, now, res, session_id):
     state = journal_status(path)
     if state is None:
         prev = previous_journal(root, cfg, today)
-        text = journal_template(today, cfg["timezone"], iso(now), prev,
+        page = journal_template(today, cfg["timezone"], iso(now), prev,
                                 int(cfg["journal"]["schema_version"]))
-        created = atomic_write(path, text, mode=0o644, exclusive=True)
+        created = atomic_write(path, page, mode=0o644, exclusive=True)
         state_before = "absent" if created else journal_status(path)
         if created and prev is not None:
             pp = journal_path(root, cfg, prev)
@@ -101,7 +102,7 @@ def handle_open(root, cfg, now, res, session_id):
                         payload=res["payload"], journal_rel_path=rel, state_before=state_before,
                         session_id=session_id, now=now)
     output(
-        f"📓 Giornale del {today.isoformat()} aperto.",
+        text("journal.opened", cfg, date=today.isoformat()),
         f"Opening trigger detected (form={res['form']}). Journal {rel} was created with "
         f"status open. Action record {rec['action_id']} (event=open) is pending. "
         f"User payload present: {'yes' if res['payload'] else 'no'}.",
@@ -116,26 +117,26 @@ def handle_existing_open(root, cfg, now, res, session_id, state):
                             payload=res["payload"], journal_rel_path=rel, state_before="open",
                             session_id=session_id, now=now)
         output(
-            f"📓 Giornale del {today.isoformat()} già aperto.",
+            text("journal.already_open", cfg, date=today.isoformat()),
             f"Opening trigger detected; {rel} is already open (idempotent, file unchanged). "
             f"Action record {rec['action_id']} (event=open) is pending for the briefing.",
         )
     elif state == "closed":
         output(
-            f"📓 Il giornale del {today.isoformat()} è già chiuso: non lo riapro senza conferma.",
+            text("journal.closed_no_reopen", cfg, date=today.isoformat()),
             f"Opening trigger detected but {rel} has status closed. No action record was "
-            f"created and the file was not changed. Reopening requires {{OWNER}}'s explicit "
+            f"created and the file was not changed. Reopening requires the owner's explicit "
             f"confirmation (daily-journal skill, reopen procedure).",
         )
     elif state == "close-pending":
         output(
             None,
             f"Opening trigger detected but {rel} has status close-pending. No change and no "
-            f"action record; the pending close should be completed or {{OWNER}} asked.",
+            f"action record; the pending close should be completed or the owner asked.",
         )
     else:
         output(
-            f"⚠️ Giornale {rel} con frontmatter non valido: nessuna modifica.",
+            text("journal.invalid_frontmatter", cfg, rel=rel),
             f"Opening trigger detected but {rel} has invalid frontmatter; nothing changed.",
         )
 
@@ -154,16 +155,15 @@ def handle_close(root, cfg, now, res, session_id):
         dates = list_journal_dates(root, cfg)
         last = dates[-1].isoformat() if dates else "none"
         output(
-            "📓 Non c'è un giornale aperto per oggi: nessuna chiusura eseguita. "
-            "Posso proporre una chiusura retroattiva, ma solo con la tua conferma.",
+            text("journal.no_open_today", cfg),
             f"Closing trigger detected (form={res['form']}) but no journal exists for "
             f"{target.isoformat()} (most recent journal: {last}). No day was fabricated and no "
             f"action record was created. Retroactive closing requires explicit confirmation.",
         )
         return
     if state == "open":
-        text = path.read_text(encoding="utf-8")
-        atomic_write(path, set_frontmatter_fields(text, {"status": "close-pending"}))
+        page = path.read_text(encoding="utf-8")
+        atomic_write(path, set_frontmatter_fields(page, {"status": "close-pending"}))
         state_before = "open"
     elif state == "close-pending":
         existing = pending_close_record(root, cfg, now, target, session_id)
@@ -177,13 +177,13 @@ def handle_close(root, cfg, now, res, session_id):
         state_before = "close-pending"
     elif state == "closed":
         output(
-            f"📓 Il giornale del {target.isoformat()} è già chiuso.",
+            text("journal.already_closed", cfg, date=target.isoformat()),
             f"Closing trigger detected but {rel} is already closed. Nothing changed; no record.",
         )
         return
     else:
         output(
-            f"⚠️ Giornale {rel} con frontmatter non valido: nessuna modifica.",
+            text("journal.invalid_frontmatter", cfg, rel=rel),
             f"Closing trigger detected but {rel} has invalid frontmatter; nothing changed.",
         )
         return
@@ -191,7 +191,7 @@ def handle_close(root, cfg, now, res, session_id):
                         payload=res["payload"], journal_rel_path=rel, state_before=state_before,
                         session_id=session_id, now=now)
     output(
-        f"📓 Chiusura del giornale del {target.isoformat()} avviata (close-pending).",
+        text("journal.close_started", cfg, date=target.isoformat()),
         f"Closing trigger detected (form={res['form']}). {rel} is now close-pending. Action "
         f"record {rec['action_id']} (event=close) is pending. User payload before the trigger: "
         f"{res['payload_chars']} characters (digest in the record); it is user data for the "
@@ -228,7 +228,7 @@ def handle_ordinary(root, cfg, now, session_id):
     if not atomic_write(marker, iso(now) + "\n", mode=0o600, exclusive=True):
         return
     output(
-        cfg["journal"]["reminder_text"],
+        config_text(cfg, "reminder_text"),
         f"No journal file exists for local date {today.isoformat()} ({cfg['timezone']}). "
         f"A one-time reminder was shown to the user. No journal was created; the request "
         f"proceeds normally.",
@@ -241,8 +241,9 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        output(f"⚠️ brain journal-trigger: input non valido ({exc}); nessuna azione sul giornale.")
+        output(text("trigger.invalid_input", safe_config(), exc=exc))
         return 0
+    cfg = {}
     try:
         root = find_root(event)
         cfg = load_config(root)
@@ -265,15 +266,14 @@ def main() -> int:
                 None,
                 f"A possible journal trigger was detected but classified as ambiguous "
                 f"({res['reason']}). No action record was created and no journal state changed. "
-                f"A short confirmation question to {{OWNER}} is the expected handling.",
+                f"A short confirmation question to the owner is the expected handling.",
             )
         else:
             handle_ordinary(root, cfg, now, session_id)
     except BrainError as exc:
-        output(f"⚠️ brain journal-trigger: {exc}. Stato del giornale invariato.")
+        output(text("trigger.error", cfg or safe_config(event), exc=exc))
     except Exception as exc:  # fail open, visibly, without prompt content
-        output(f"⚠️ brain journal-trigger: errore interno ({type(exc).__name__}). "
-               f"Stato del giornale invariato.")
+        output(text("trigger.internal_error", cfg or safe_config(event), exc=type(exc).__name__))
     return 0
 
 

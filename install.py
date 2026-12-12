@@ -2,7 +2,7 @@
 """Install the brain kernel into a folder (deterministic, no network).
 
 Usage: install.py --target DIR --owner NAME --brain-name NAME
-                  [--owner-id ID] [--timezone TZ] [--permission-mode MODE]
+                  [--owner-id ID] [--timezone TZ] [--language en|it] [--permission-mode MODE]
                   (--profile company|personal | --brain-kind personal|shared)
                   [--lead NAME] [--prefill FILE] [--no-verify] [--check]
 
@@ -19,9 +19,13 @@ and settings.merge.json / config.merge.json are merged into
 duplicates). --prefill copies a file of unconfirmed scope proposals to
 .brain/scope-prefill.md. Creates local state (runtime,
 auto memory, settings.local.json) with the brain's own attach_machine.py (a failure there is reported as
-pending, exit 1, and the install goes on), runs `git init` if DIR is not a repository
-(no staging, no commit), writes .brain/migrations/0001-kernel-install.md, then
-runs the test suite and brain_lint --bootstrap. Prints one JSON summary.
+pending, exit 1, and the install goes on), runs `git init` if DIR is not a repository,
+runs the test suite and brain_lint --bootstrap, writes .brain/migrations/0001-kernel-install.md and, when
+the repository has no commit yet, makes the brain's first commit (`kernel`, local only; a failure is
+pending, exit 1, and a rerun resumes). Tests the release itself fails here do not stop the install: each
+becomes an open review item for the brain's first session (.brain/runtime.nosync/pangea/review/), which
+analyses and fixes it. Under a Python below 3.10 it runs itself again with the newest python3 on PATH
+that is 3.10 or above. Prints one JSON summary.
 """
 from __future__ import annotations
 
@@ -88,7 +92,15 @@ def run(cmd, cwd, timeout=900):
 
 
 SUITE_RUNNER = ".claude/skills/brain-lint/scripts/test_run.py"
+SUITE = ".brain/evals/hooks"
 SUITE_TIMEOUT = 3600  # ~20x the measured parallel run (185 s on 12 cores, 0.3.64 release pass)
+FILE_TIMEOUT = 900  # batch 2, B7: one test file alone, after a parallel run that did not finish
+RETRY_TOTAL = 7200  # batch 2, B7: all the files of that retry together
+FAIL_RE = re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)", re.M)
+MIN_PYTHON = (3, 10)
+REEXEC_ENV = "PANGEA_INSTALL_REEXEC"  # set on the re-run under a newer Python: never a second one (B19)
+REVIEW = ".brain/runtime.nosync/pangea/review"  # the updater's review folder (pangea_update.py REVIEW)
+SECURITY_PARTS = ("guard", "secret", "sandbox", "permission", "redact", "approval", "hook")
 
 
 def _reap(p) -> None:
@@ -178,13 +190,143 @@ def run_suite(tree, timeout: float, env=None) -> tuple:
     return late if r is None else (r[0], r[1] + r[2], False)
 
 
-def suite_result(target, timeout: float = SUITE_TIMEOUT) -> dict:
-    """The install report's tests line: exit code and the run's last summary lines."""
-    code, out, timed_out = run_suite(target, timeout)
+def retry_by_file(tree, env=None):
+    """(exit code, log, late keys) of the suite run again file by file, one after another, FILE_TIMEOUT each and
+    RETRY_TOTAL in all, after a parallel run that did not finish (batch 2, B7: a slow or loaded Mac). A file that
+    does not finish alone, or that the total leaves unstarted, is a late key that names no verdict. None when
+    the suite has no test file."""
+    tree = Path(tree)
+    folder = tree / SUITE
+    files = sorted(p.name for p in folder.glob("test*.py") if p.is_file()) if folder.is_dir() else []
+    if not files:
+        return None
+    t0 = time.monotonic()
+    parts, late, ran, failed = [], [], 0, False
+    for name in files:
+        left = RETRY_TOTAL - (time.monotonic() - t0)
+        if left < 1:
+            late.append(f"{name} (not started): did not finish in {RETRY_TOTAL} s")
+            continue
+        limit = min(FILE_TIMEOUT, left)
+        s0 = time.monotonic()
+        r = _run_group([sys.executable, "-m", "unittest", "discover", "-s", SUITE, "-p", name], tree, limit, env)
+        if r is None:
+            late.append(f"{name}: did not finish in {FILE_TIMEOUT if limit >= FILE_TIMEOUT else int(limit)} s")
+            continue
+        out = r[1] + r[2]
+        got = re.findall(r"^Ran (\d+) tests?", out, re.M)
+        ran += int(got[-1]) if got else 0
+        failed = failed or r[0] not in (0, 5)
+        parts.append(f"== {name}: exit {r[0]}, {time.monotonic() - s0:.1f} s ==\n{out}")
+    summary = (f"Ran {ran} tests in {len(files)} files, one at a time (after a parallel run over "
+               f"{SUITE_TIMEOUT} s)\n" + ("FAILED\n" if failed or late else "OK\n"))
+    code, log = _judged(1 if failed else (0 if ran else 5), "".join(parts))
+    if late and code == 0:
+        code = 1
+    return code, log + summary, late
+
+
+def failing_ids(code: int, out: str, late=()) -> list:
+    """Failing tests as "name (where)", as the updater writes release failures; a failure that names no test
+    keeps the exit code, so it is never lost."""
+    if code == 0 and not late:
+        return []
+    keys = sorted({f"{n} ({w})" for n, w in FAIL_RE.findall(out)})
+    ran = re.findall(r"^Ran (\d+) tests?", out, re.M)
+    if code == 5 or (ran and ran[-1] == "0"):
+        keys.append("suite (no test ran)")
+    elif not keys and code != 0:
+        keys.append(f"suite (exit {code})")
+    return keys + list(late)
+
+
+def suite_result(target, timeout: float | None = None) -> dict:
+    """The install report's tests line: exit code, the run's last summary lines, and the failing tests. A run
+    that does not finish is run again file by file (B7)."""
+    code, out, timed_out = run_suite(target, SUITE_TIMEOUT if timeout is None else timeout)
+    late = []
     if timed_out:
-        return {"exit": code, "summary": out}
+        got = retry_by_file(target)
+        if got is None:
+            return {"exit": code, "summary": out, "failing": [f"suite ({out})"]}
+        code, out, late = got
     tail = [l for l in out.splitlines() if re.match(r"^(Ran \d+ tests|OK|FAILED)", l)][-2:]
-    return {"exit": code, "summary": " · ".join(tail) or out.strip()[-300:]}
+    return {"exit": code, "summary": " · ".join(tail) or out.strip()[-300:], "failing": failing_ids(code, out, late)}
+
+
+def security_named(test: str) -> bool:
+    """A failing test of a guard, a hook, permissions or the sandbox: must be fixed, never by loosening it (D1)."""
+    return any(part in test.lower() for part in SECURITY_PARTS)
+
+
+def write_review(target: Path, version_: str, commit, failures: list, source: str = "install") -> str:
+    """Release failures as open items in the updater's review format, for the brain's first session to analyse
+    and fix (batch 2, D1). Written whole, never over an existing name: -2, -3 ... Returns its relative path."""
+    now = dt.datetime.now().astimezone()
+    items = []
+    for i, test in enumerate(sorted(failures, key=lambda t: not security_named(t)), 1):  # security ones first (D1)
+        item = {"id": f"f{i}", "kind": "release_failure", "test": test, "status": "open"}
+        if security_named(test):
+            item.update(security=True, must_fix=True)
+        items.append(item)
+    doc = {"version": version_, "from": None, "source": source, "commit": commit,
+           "at": now.isoformat(timespec="seconds"), "status": "open", "items": items}
+    folder = target / REVIEW
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{version_}-{now:%Y%m%d-%H%M%S}"
+    tmp = folder / f".{stem}.{os.getpid()}.tmp"
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "x", encoding="utf-8") as f:
+        f.write(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    try:
+        n = 1
+        while True:
+            name = f"{stem}.json" if n == 1 else f"{stem}-{n}.json"
+            try:
+                os.link(tmp, folder / name)
+                return f"{REVIEW}/{name}"
+            except FileExistsError:
+                n += 1
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def newer_python():
+    """(path, version) of the newest python3 or python3.N on PATH at MIN_PYTHON or above, or None (as
+    migrate.brain_python picks; coach-brain, 2026-11-07: a session's PATH gave the Command Line Tools' 3.9)."""
+    seen, best = set(), None
+    names = re.compile(r"^python3(\.\d+)?$")
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        try:
+            found = [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if names.match(n)]
+        except OSError:
+            continue
+        for exe in found:
+            real = os.path.realpath(exe)
+            if real in seen or not os.access(exe, os.X_OK):
+                continue
+            seen.add(real)
+            try:
+                p = subprocess.run([exe, "-I", "-c", "import platform; print(platform.python_version())"],
+                                   capture_output=True, text=True, timeout=60)
+                key = tuple(int(x) for x in re.match(r"(\d+)\.(\d+)\.(\d+)", p.stdout.strip()).groups())
+            except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+                continue
+            if p.returncode == 0 and key[:2] >= MIN_PYTHON and (best is None or key > best[0]):
+                best = (key, exe)
+    return (best[1], ".".join(map(str, best[0]))) if best else None
+
+
+def rerun_newer(argv: list):
+    """Exit code of this install run again, same arguments, under a newer Python (B19); None when this Python
+    is new enough, when this is already the re-run, or when none is found."""
+    if tuple(sys.version_info[:2]) >= MIN_PYTHON or os.environ.get(REEXEC_ENV):
+        return None
+    found = newer_python()
+    if not found:
+        return None
+    return subprocess.run([found[0], str(Path(__file__).resolve()), *argv],
+                          env={**os.environ, REEXEC_ENV: "1"}).returncode
 
 
 def merge_json(base, over):
@@ -283,6 +425,15 @@ def render(values: dict, profile: str | None = None) -> tuple[dict, list]:
     return out, applied
 
 
+def with_language(config: bytes, language: str) -> bytes:
+    """The config file with `conversation_language` set. Not part of render(): the kernel lock keeps the
+    template's hash, so an update sees the choice as the owner's and never resets it."""
+    text = config.decode("utf-8")
+    m = CONFIG_BLOCK_RE.search(text)
+    conf = {**json.loads(m.group(2)), "conversation_language": language}
+    return (text[:m.start(2)] + json.dumps(conf, indent=2, ensure_ascii=False) + text[m.end(2):]).encode("utf-8")
+
+
 def write_lock(target: Path, values: dict, profile: str | None, files: dict) -> None:
     """Record what the kernel wrote (sha256 per file), so an update can tell the
     owner's edits from the kernel's text and merge them."""
@@ -308,10 +459,11 @@ RECORD = ".brain/migrations/0001-kernel-install.md"
 
 
 def finished(target: Path) -> bool:
-    """A record 0001 whose local state is not pending: the install ended and the brain is its owner's.
-    An unreadable record counts as finished, so a doubt never rewrites an owner's files (finding 1)."""
+    """A record 0001 whose local state and first commit are not pending: the install ended and the brain is its
+    owner's. An unreadable record counts as finished, so a doubt never rewrites an owner's files (finding 1)."""
     try:
-        return "| Local state | pending:" not in (target / RECORD).read_text(encoding="utf-8")
+        text = (target / RECORD).read_text(encoding="utf-8")
+        return "| Local state | pending:" not in text and "| Git | pending:" not in text
     except FileNotFoundError:
         return False
     except (OSError, UnicodeDecodeError):
@@ -360,13 +512,56 @@ def icloud_hint(target: Path) -> str:
     return "not in an iCloud-synced location"
 
 
+def has_head(target: Path) -> bool:
+    return run(["git", "rev-parse", "-q", "--verify", "HEAD"], str(target), 60)[0] == 0
+
+
+def identity(target: Path, values: dict) -> list:
+    """The repository's or user's git identity, or the environment's; else the owner's, on an address that
+    cannot receive mail (as migrate.identity_args)."""
+    if os.environ.get("GIT_AUTHOR_EMAIL") and os.environ.get("GIT_COMMITTER_EMAIL"):
+        return []
+    code, out = run(["git", "config", "user.email"], str(target), 60)
+    if code == 0 and out.strip():
+        return []
+    return ["-c", f"user.name={values['{{OWNER}}']}", "-c", f"user.email={values['{{OWNER_ID}}']}@brain.invalid"]
+
+
+def first_commit(target: Path, values: dict, record: str) -> tuple:
+    """(ok, short sha or error) of the brain's first commit: everything Git does not ignore, local only
+    (batch 2, G3: an update needs a HEAD)."""
+    cfg = ["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", *identity(target, values)]
+    code, out = run([*cfg, "add", "-A"], str(target), 600)
+    if code == 0:  # the commit holds the record as it reads once made; on disk it stays pending until then
+        blob = subprocess.run([*cfg, "hash-object", "-w", "--stdin"], cwd=str(target), input=record.encode("utf-8"),
+                              capture_output=True, timeout=60)
+        code, out = blob.returncode, blob.stderr.decode("utf-8", "replace")
+        if code == 0:
+            code, out = run([*cfg, "update-index", "--cacheinfo", f"100644,{blob.stdout.decode().strip()},{RECORD}"],
+                            str(target), 60)
+    if code == 0:
+        code, out = run([*cfg, "commit", "-q", "--no-verify", "-m", "kernel", "-m",
+                         f"Pangea {values['{{KERNEL_VERSION}}']}, written by install.py."], str(target), 600)
+    if code == 0 and has_head(target):
+        write_whole(target / RECORD, record.encode("utf-8"))
+    else:
+        run(["git", "reset", "-q"], str(target), 60)  # nothing left staged: the rerun sees the same tree
+        return False, f"exit {code}: {' '.join(out.split())[:300] or 'no output'}"
+    return True, run(["git", "rev-parse", "--short=12", "HEAD"], str(target), 60)[1].strip()
+
+
 def main() -> int:
+    again = rerun_newer(sys.argv[1:])
+    if again is not None:
+        return again
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", default=".")
     ap.add_argument("--owner", help="the owner's display name, as they want to be called (required unless --check)")
     ap.add_argument("--owner-id", help="lowercase actor id (default: owner lowercased)")
     ap.add_argument("--brain-name", help="required unless --check")
     ap.add_argument("--timezone", default="Europe/Rome")
+    ap.add_argument("--language", choices=("en", "it"), default="en",
+                    help="the language the brain talks to its owner in (conversation_language; default en)")
     ap.add_argument("--permission-mode", default="not stated", help="the owner's session permission mode")
     ap.add_argument("--brain-kind", choices=("personal", "shared"),
                     help="personal (one person) or shared (a team or project); required without --profile")
@@ -379,7 +574,9 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="verify the package manifest only; write nothing")
     a = ap.parse_args()
     if sys.version_info < (3, 10):
-        print(json.dumps({"ok": False, "error": "Python 3.10+ required"}))
+        print(json.dumps({"ok": False, "error": "Python 3.10+ required",
+                          "fix": "no python3 at 3.10 or above was found on PATH: install one (python.org, or "
+                                 "Homebrew: brew install python), then run this command again"}))
         return 2
     problems = manifest_problems()
     if problems:
@@ -424,7 +621,7 @@ def main() -> int:
     if resumable:
         values = resumable
     files, applied = render(values, pdir.name if pdir is not None else None)
-    planned = dict(files)
+    planned = {**files, ".brain/config.md": with_language(files[".brain/config.md"], a.language)}
     if prefill:
         planned[".brain/scope-prefill.md"] = prefill.read_text(encoding="utf-8").encode("utf-8")
     there = [rel for rel in sorted(planned) if (target / rel).exists() or (target / rel).is_symlink()]
@@ -438,7 +635,7 @@ def main() -> int:
                                   "bring another brain in, use pangea.py migrate")
                           if (target / LOCK).is_file() and finished(target) else
                           ("this folder holds an install with other values: rerun with the first run's "
-                           "--owner, --owner-id, --brain-name, --profile, --timezone and --lead; to bring an "
+                           "--owner, --owner-id, --brain-name, --profile, --timezone, --language and --lead; to bring an "
                            "existing brain in instead, use pangea.py migrate")
                           if (target / LOCK).is_file() else
                           "to bring an existing brain or folder into this kernel, use pangea.py migrate"},
@@ -495,10 +692,21 @@ def main() -> int:
         compute = "not measured (the reference budgets apply)"
 
     results = {}
+    failing = []
     if not a.no_verify:
         results["tests"] = suite_result(target)
+        failing = results["tests"].pop("failing", [])
         code, out = run([sys.executable, ".claude/skills/brain-lint/scripts/brain_lint.py", "--bootstrap"], str(target))
         results["brain_lint"] = {"exit": code, "summary": out.splitlines()[-1] if out else ""}
+    # The first commit is the last step (G3): the record says it is made; a failure rewrites the row as pending.
+    commit_due = not has_head(target)
+    if commit_due:
+        git = ("git init (main), first commit at install" if git.startswith("git init")
+               else "existing repository, first commit at install")
+    suite_line = results.get("tests", {}).get("summary", "not run")
+    if failing:
+        suite_line += ("; release failures, open review items for the first session: "
+                       + ", ".join(failing[:20]) + (f" and {len(failing) - 20} more" if len(failing) > 20 else ""))
 
     record = f"""---
 id: migration-0001
@@ -516,6 +724,7 @@ schema_version: 1
 | Brain / owner | {a.brain_name} / {a.owner} (`{values['{{OWNER_ID}}']}`), {a.brain_kind} |
 | Permission mode | {a.permission_mode} (declared; gates are deny rules plus a turn-scoped approval grant) |
 | Timezone | {a.timezone} |
+| Conversation language | {a.language} |
 | Memory | written directly with origin labels (memory-policy § 9.2) |
 | Claude Code | {cc} |
 | Python | {values['{{PYTHON}}']} |
@@ -526,7 +735,7 @@ schema_version: 1
 | Project lead | {a.lead if a.brain_kind == "shared" else "n/a"} |
 | Profile | {a.profile or "none"}{" (" + "; ".join(applied) + ")" if applied else ""} |
 | Compute budgets | {compute} (`.brain/runtime.nosync/compute/profile.json`) |
-| Test suite | {results.get('tests', {}).get('summary', 'not run')} |
+| Test suite | {suite_line} |
 | brain_lint --bootstrap | {results.get('brain_lint', {}).get('summary', 'not run')} |
 
 ## Live probes (first session after install)
@@ -544,15 +753,46 @@ Filled by the model in the first session, with evidence:
 """)
     # Only a new or unfinished install gets here (a finished one refuses above): its record is always written,
     # whole, never half a record that a resume would read as finished.
-    write_whole(target / RECORD, record.encode("utf-8"))
-    ok = all(r["exit"] == 0 for r in results.values()) and local_state == "attached"
-    fix = {} if local_state == "attached" else {
-        "fix": "local state waits: in Terminal, from the brain folder, run "
-               "python3 .claude/skills/brain-lint/scripts/attach_machine.py (or run install.py again)"}
+    git_row = f"| Git | {git} |"
+    commit = None
+    if commit_due:  # pending until the commit is made: a kill here leaves an install that a rerun finishes
+        pending = "pending: first commit not made yet"
+        write_whole(target / RECORD, record.replace(git_row, f"| Git | {pending} |").encode("utf-8"))
+        done, got = first_commit(target, values, record)
+    else:
+        write_whole(target / RECORD, record.encode("utf-8"))
+    if commit_due:
+        if done:
+            commit = got
+            git = git.replace("first commit at install", f"first commit {got}")
+        else:
+            pending = f"pending: first commit failed ({got})"
+            write_whole(target / RECORD, record.replace(git_row, f"| Git | {pending} |").encode("utf-8"))
+            git = pending
+    review = None
+    if failing:  # D1: the release's own failures here never stop the install, and are never left broken
+        try:
+            review = write_review(target, values["{{KERNEL_VERSION}}"], commit, failing)
+        except OSError as exc:
+            review = f"not written: {type(exc).__name__}: {exc}"
+    tests_ok = "tests" not in results or results["tests"]["exit"] == 0 or (review or "").startswith(REVIEW)
+    lint_ok = "brain_lint" not in results or results["brain_lint"]["exit"] == 0
+    ok = tests_ok and lint_ok and local_state == "attached" and not git.startswith("pending:")
+    fixes = []
+    if local_state != "attached":
+        fixes.append("local state waits: in Terminal, from the brain folder, run "
+                     "python3 .claude/skills/brain-lint/scripts/attach_machine.py (or run install.py again)")
+    if git.startswith("pending:"):
+        fixes.append("the first commit waits: from the brain folder, run git add -A and git commit -m kernel "
+                     "(or run install.py again)")
+    if not tests_ok:
+        fixes.append("the failing tests could not be recorded for review: run install.py again")
+    fix = {"fix": "; ".join(fixes)} if fixes else {}
+    extra = {"release_failures": failing, "review": review} if failing else {}
     resumed = {"resumed": True, "already_there": len(there)} if resumable else {}
     print(json.dumps({"ok": ok, "target": str(target), "kernel": values["{{KERNEL_VERSION}}"],
                       "files": len(sources), **resumed, "profile": a.profile, "applied": applied, "git": git,
-                      "local_state": local_state, **fix, "claude_code": cc,
+                      "local_state": local_state, **fix, **extra, "claude_code": cc,
                       "location": icloud_hint(target), "compute": compute, **results}, indent=1, ensure_ascii=False))
     return 0 if ok else 1
 

@@ -19,6 +19,10 @@ kernel {{KERNEL_VERSION}} on {{DATE}}.
 | `.brain/` | scope, schema, config, risk profile, policies, contracts, evals, migrations |
 | `.claude/` | settings, hooks, skills |
 
-Daily use: `buongiorno` opens the journal, a message ending in `buonanotte`
-closes it. Tests: `python3 -m unittest discover -s .brain/evals/hooks`.
+Daily use: `good morning` or `buongiorno` opens the journal; a message ending
+in `good night` or `buonanotte` closes it. Both languages always work. The
+hooks' messages follow `conversation_language` in `.brain/config.md` (`en` or
+`it`).
+
+Tests: `python3 -m unittest discover -s .brain/evals/hooks`.
 Health check: `python3 .claude/skills/brain-lint/scripts/brain_lint.py`.

@@ -101,7 +101,8 @@ date; a no is never asked again.
 11. Cosa può fare da solo [scrivere nel repo sì; inviare, pubblicare,
     cancellare fuori dal repo no].
 12. Backup: repository GitHub privato [`<account>/<nome-brain>`].
-13. Lavoro notturno: [prova senza toccare nulla (shadow) / applica le aggiunte (live) / spento].
+13. Lavoro notturno: è già acceso (le prime notti solo un rapporto, poi live da solo dopo due notti buone). Lo lascio acceso? [sì / spento]
+    Write `night.mode` only for a no (`"off"`); a yes leaves the default.
 
 Writes `.brain/config.md` (rituals, `night.mode`; with a private remote
 `git.remote_url` and `git.push_on_close: true`, then `brain_push.py check`;

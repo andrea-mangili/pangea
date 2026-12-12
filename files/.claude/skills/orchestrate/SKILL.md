@@ -33,6 +33,13 @@ session acts on these lines by default:
   yours to decide and bring the rest to the owner with your recommendation.
   What is yours to decide depends on the decisions setting (§ 0a).
 - Keep the crew small (2-3): every worker is paid for in tokens.
+- Spend thinking where decisions are (owner, 2026-12-11): the orchestrator
+  runs at effort high; workers run Opus at effort low (Sonnet only for
+  mechanical runs: test runs, relays) and write little. Every brief says:
+  any doubt goes to the orchestrator, which decides; messages to the
+  orchestrator are at most 3-5 lines (hash, test exit code, files, the
+  question); no summaries for the owner, who is not their reader. The
+  paste-prompt names the effort the owner sets in each session.
 
 Background and sources: `references/manager-lesson.md`.
 
@@ -181,6 +188,12 @@ costs more (owner, 2026-12-04, `feedback-keep-cache-warm-unattended`).
   `PushNotification` where that tool exists. Re-ask once per tick, not
   more.
 - Workers keep their own background wake (§ 2 rule 4).
+- A session budget from the owner is a hard stop (owner, 2026-12-11,
+  `feedback-stay-within-session-budget`). Read the real figure
+  (`~/.claude/usage-now.json` once the status line writes it, with a fresh
+  `at`). Without it, stop at half of any estimate, run 1 worker and no extra
+  subagents, and write the handoff before the stop point. A turn count from
+  the audit log undercounted by about 1.5x.
 - `CronDelete` it when every worker is done.
 
 ## 5. Talk to the owner
@@ -191,7 +204,7 @@ decision only they can take. A worker's report is relayed, never quoted
 whole. The orchestrator journals a session block at each checkpoint request.
 The owner is never the relay: what a live session must do (save, stop,
 report, avoid overlap), the orchestrator asks it by `SendMessage`, also a
-session the owner opened on his own, and tells the owner in one line
+session the owner opened on their own, and tells the owner in one line
 (owner, 2026-12-05, `feedback-orchestrator-talks-to-peers`). In owner mode
 (§ 0a) the questions go to the owner as § 0a says, one per message.
 

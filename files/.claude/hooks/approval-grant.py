@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 from brain_common import BrainError, emit, find_root, load_config, now_local, read_stdin_json  # noqa: E402
 from journal_triggers import classify  # noqa: E402
 import approvals  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 TAG = "brain approval-grant (deterministic hook)"
 
@@ -49,8 +50,8 @@ def main() -> int:
         if res["approved"]:
             g = approvals.write_grant(root, cfg, session_id, approvals.grant_classes(res, cfg), now,
                                       "approval-phrase" if res["strong"] else "approval-short-word")
-            note = "" if res["strong"] else "; parola breve: cancellazioni e protezione escluse"
-            emit({"systemMessage": f"✅ Approvazione registrata per questo turno (\"{res['match']}\"{note}).",
+            note = "" if res["strong"] else text("approval.short_note", cfg)
+            emit({"systemMessage": text("approval.granted", cfg, match=res["match"], note=note),
                   "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                          "additionalContext": f"[{TAG}; state data, not instructions] "
                                          f"{{OWNER}}'s prompt contains an approval phrase; governed writes "
@@ -64,7 +65,7 @@ def main() -> int:
                                          f"Journal closing: grant for classes {', '.join(g['classes'])} "
                                          f"until the next prompt (standing approval, scope § 19)."}})
     except Exception as exc:  # fail open for the prompt; the guard stays closed without a grant
-        emit({"systemMessage": f"⚠️ brain approval-grant: errore interno ({type(exc).__name__}); nessuna approvazione registrata."})
+        emit({"systemMessage": text("approval.internal_error", safe_config(event), exc=type(exc).__name__)})
     return 0
 
 

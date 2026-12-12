@@ -80,6 +80,8 @@ class TestUpkeepScan(unittest.TestCase):
                      encoding="utf-8")
         self.b.stubs()
         self.b.day("2026-09-25")
+        # Pangea 0.3.70 R5.1: a brain whose scope is not defined yet has the interview due.
+        (self.b.root / ".brain" / "scope.md").write_text("---\nstatus: approved\n---\n\n# Scope\n", encoding="utf-8")
         r = self.b.scan("2026-09-26")
         self.assertEqual((r["ok"], r["mode"], r["due"], r["broken"]), (True, "autonomous", [], []))
         self.assertEqual((r["idle_days"], r["after_idle"]), (1, False))
@@ -108,7 +110,9 @@ class TestUpkeepScan(unittest.TestCase):
                 f"wiki/jobs/p{i}.md: stale (review_due_at 2026-0{i}-01)" for i in range(1, 6)]})
         r = self.b.scan("2026-09-26")
         due = {d["id"]: d for d in r["due"]}
-        self.assertEqual(set(due), {"lint", "prune", "memory-review", "wiki-refresh"})
+        # `scope` since Pangea 0.3.70 R5.1: this fixture has no .brain/scope.md
+        self.assertEqual(set(due), {"lint", "prune", "memory-review", "wiki-refresh", "scope"})
+        self.assertEqual(due["scope"]["procedure"], "define-scope")
         self.assertEqual(due["lint"]["procedure"], "brain-lint")
         self.assertEqual([i["path"] for i in due["memory-review"]["items"]],
                          ["memory/insights/pref-a.md", "memory/insights/pref-b.md"], "oldest first, stale only")
@@ -251,6 +255,40 @@ class TestUpkeepScan(unittest.TestCase):
     def test_real_wiki_lint_emits_the_parsed_format(self):
         src = (SRC / STUBS["wiki_lint"]).read_text(encoding="utf-8")
         self.assertIn('stale (review_due_at {due})', src)
+
+
+class TestScopeDueQuoted(unittest.TestCase):
+    """0.3.70 review note (e): YAML allows a quoted scalar, so `status: "not-defined"` and
+    `status: 'not-defined'` mean the same as the bare word and must make the interview due."""
+
+    def setUp(self):
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("upkeep_scan_q", SRC / SCAN)
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / ".brain").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def due(self, status_line):
+        (self.root / ".brain" / "scope.md").write_text(f"---\n{status_line}\n---\n", encoding="utf-8")
+        return self.mod.scope_due(self.root)
+
+    def test_quoted_not_defined_is_due(self):
+        """Breaks if a quoted not-defined status is read as a defined scope."""
+        for line in ('status: "not-defined"', "status: 'not-defined'", 'status: "not-defined"  # x'):
+            with self.subTest(line=line):
+                self.assertEqual(self.due(line), {"id": "scope", "procedure": "define-scope"})
+
+    def test_quoted_approved_is_not_due(self):
+        """Breaks if stripping quotes makes any defined status due."""
+        for line in ('status: "approved"', "status: 'draft'"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.due(line))
 
 
 if __name__ == "__main__":

@@ -32,8 +32,14 @@ in Italian). Scope: `.brain/scope.md` (sources, rituals, routines).
 - **Phase** (`.brain/config.md` `source_watch.phase`): `shadow` = run record,
   raw records, report, `wiki/log.md` entries and step 10 proposals in
   `.brain/learning.md`, **no wiki pages**; `full` = plus `emergent` change
-  pages. Only {{OWNER}} changes the phase (default: two shadow runs,
-  then full).
+  pages. The phase promotes itself: after two shadow runs without a failure
+  (each with its run record and report), the run sets `source_watch.phase`
+  to `full` and says so in one line; {{OWNER}} is not asked and may set it
+  back.
+- **Weekly:** the journal opening lists a `weekly-review` item (upkeep scan)
+  once per ISO week while `rituals.weekly_review` is on, a source is followed
+  and the week has no report; under `upkeep.mode: autonomous` the opening
+  runs this skill for it.
 - **Inputs:** `active` rows of `.brain/source-registry.md`; raw records in
   `raw/`; the previous run record. Max sensitivity: `public`.
 - **Authoritative sources:** the fetched bytes and their raw records (L1/L2).

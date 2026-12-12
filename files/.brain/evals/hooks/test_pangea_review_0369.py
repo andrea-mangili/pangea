@@ -394,6 +394,10 @@ class AcceptancePendingReviewScanTests(unittest.TestCase):
         self.b = tus.ScanBrain()
         self.b.stubs()
         self.addCleanup(self.b.cleanup)
+        # Pangea 0.3.70 R5.1: a brain with no defined scope has the `scope` interview due; a defined
+        # scope keeps that unrelated item out of these R8 checks.
+        (self.b.root / ".brain" / "scope.md").write_text("---\nstatus: approved\n---\n\n# Scope\n",
+                                                          encoding="utf-8")
 
     def put(self, name, items=None, status="open", sub="", raw=None, mtime=None):
         d = self.b.root / self.DIR / sub

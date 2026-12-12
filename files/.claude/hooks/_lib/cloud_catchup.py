@@ -20,6 +20,9 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from hook_text import text
+
+TIMED_OUT = "timed out"  # a `failed` reason; message() gives its text in the brain's language
 PREFIX = "claude/"
 REMOTE = "origin"
 TIMEOUT = 20      # one git call at most
@@ -117,8 +120,7 @@ def _catch_up(root: Path) -> Dict[str, object]:
             # A merge, abort or check killed on timeout: what was merged stays, this branch
             # and the rest are reported, and the hook is never killed mid-run.
             stopped = True
-            out["failed"].append({"ref": row["ref"], "reason": "timed out; if git says "  # type: ignore[union-attr]
-                                  "index.lock exists, delete .git/index.lock and retry"})
+            out["failed"].append({"ref": row["ref"], "reason": TIMED_OUT})  # type: ignore[union-attr]
     return out
 
 
@@ -130,44 +132,39 @@ def _merge_one(root: Path, ref: str, out: Dict[str, object]) -> None:
         _git(root, "merge", "--abort")
         out["conflicts"].append(ref)  # type: ignore[union-attr]
     else:
-        text = (merge.stderr or merge.stdout).strip()
-        first = text.splitlines()[0] if text else f"exit {merge.returncode}"
+        said = (merge.stderr or merge.stdout).strip()
+        first = said.splitlines()[0] if said else f"exit {merge.returncode}"
         out["failed"].append({"ref": ref, "reason": first[:160]})  # type: ignore[union-attr]
 
 
-def message(result: Dict[str, object]) -> str:
-    """The one systemMessage of a cloud session start (R2.1, R5.3-R5.5)."""
-    parts = ["☁️ Cloud session: the journal, the memory capture and the night jobs stay on the Mac; "
-             "work on this session branch and push it, the Mac merges it into main."]
+def message(result: Dict[str, object], cfg: object) -> str:
+    """The one systemMessage of a cloud session start (R2.1, R5.3-R5.5), in the brain's language."""
+    parts = [text("cloud.intro", cfg)]
     state = result.get("state")
     if state == "on-main":
-        parts.append("This session is on main: switch to a session branch (claude/...) before any commit; "
-                     "earlier sessions' branches were not merged.")
+        parts.append(text("cloud.on_main", cfg))
     elif state == "no-branch":
-        parts.append("No current branch (detached HEAD): earlier sessions' branches were not merged; "
-                     "work on a session branch.")
+        parts.append(text("cloud.no_branch", cfg))
     elif state == "fetch-failed":
-        parts.append("Catch-up not possible: fetching origin failed, so earlier sessions' branches were "
-                     "not merged; their notes may be missing here.")
+        parts.append(text("cloud.fetch_failed", cfg))
     else:
         merged = result.get("merged") or []
         conflicts = result.get("conflicts") or []
         failed = result.get("failed") or []
         late = result.get("late") or []
         if failed:
-            parts.append("Not merged because git refused the merge: " + "; ".join(
-                f"{f['ref']} ({f['reason']})" for f in failed) +  # type: ignore[index,union-attr]
-                ". Fix the cause and merge it by hand, or read its notes with `git show <branch>:<path>`.")
+            refs = []
+            for f in failed:  # type: ignore[attr-defined]
+                reason = text("cloud.timed_out", cfg) if f["reason"] == TIMED_OUT else f["reason"]
+                refs.append(f"{f['ref']} ({reason})")
+            parts.append(text("cloud.refused", cfg, refs="; ".join(refs)))
         if late:
-            parts.append("Not merged for lack of time at session start: " + ", ".join(late) +  # type: ignore[arg-type]
-                         "; merge them by hand with `git merge --no-edit <branch>`.")
+            parts.append(text("cloud.late", cfg, refs=", ".join(late)))  # type: ignore[arg-type]
         if merged:
-            parts.append("Merged earlier session branches: " + ", ".join(merged) + ".")  # type: ignore[arg-type]
+            parts.append(text("cloud.merged", cfg, refs=", ".join(merged)))  # type: ignore[arg-type]
         if conflicts:
-            parts.append("Not merged because of a conflict: " + ", ".join(conflicts) +  # type: ignore[arg-type]
-                         ". The earlier session's notes are on that branch; read them with "
-                         "`git show <branch>:<path>` (e.g. `git show " + str(conflicts[0]) +  # type: ignore[index]
-                         ":journal/...`).")
+            parts.append(text("cloud.conflicts", cfg, refs=", ".join(conflicts),  # type: ignore[arg-type]
+                              first=conflicts[0]))  # type: ignore[index]
         if not merged and not conflicts and not failed and not late:
-            parts.append("No earlier session branch to merge.")
+            parts.append(text("cloud.nothing", cfg))
     return " ".join(parts)

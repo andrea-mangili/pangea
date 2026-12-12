@@ -2857,14 +2857,21 @@ def merge_phase(source: Path, target: Path, doc: dict, rendered: dict, inst, man
 
 def config_phase(source: Path, target: Path, doc: dict, rendered: dict, inst, many=False) -> list:
     """The config block: the kernel's plus this brain's values. With several sources it merges into the block
-    so far, and the brain's own name never comes from a source."""
+    so far, and the brain's own name never comes from a source. A brain that names no conversation language
+    spoke Italian (before 0.3.70 there was no other) and keeps it; a plain folder gets the install's default."""
     entries = doc["entries"]
-    if not (CONFIG in entries and entries[CONFIG]["group"] == "kernel" and destiny(entries[CONFIG]) != "archive"):
-        return []
     base = (target / CONFIG).read_bytes()
-    kernel_text = base if many else rendered[CONFIG]
-    put(target, CONFIG, merged_config(base, read_source(source, CONFIG), kernel_text, inst,
-                                      drop=("brain_name",) if many else ()))
+    new = base
+    if CONFIG in entries and entries[CONFIG]["group"] == "kernel" and destiny(entries[CONFIG]) != "archive":
+        new = merged_config(base, read_source(source, CONFIG), base if many else rendered[CONFIG], inst,
+                            drop=("brain_name",) if many else ())
+    if doc["kind"] == "brain":
+        there = (source / CONFIG).is_file() and not (source / CONFIG).is_symlink()
+        conf = read_block(read_source(source, CONFIG)) if there else {}
+        new = inst.with_language(new, conf.get("conversation_language", "it"))
+    elif new == base:
+        return []
+    put(target, CONFIG, new)
     return [CONFIG]
 
 
@@ -3098,8 +3105,7 @@ def note_text(doc: dict, source: Path) -> str:
     if links:
         review.append("- links a move broke, re-aimed after the checks in the files that came (commit "
                       "`migrated: links re-aimed`; a private file is fixed in place, not committed; a file "
-                      "missing there or not UTF-8 is left as it was, and the lint names its links):"
-                      if doc.get("merged_with") else "- links a move broke (bodies unchanged; fix them by hand, or leave them):")
+                      "missing there or not UTF-8 is left as it was, and the lint names its links):")
         review += ["    " + ln for ln in links]
     if doc.get("memory_overflow"):
         review.append(f"- `memory/MEMORY.md`: {len(doc['memory_overflow'])} index lines moved verbatim to "
@@ -3305,6 +3311,8 @@ def failure_output(out: str) -> str:
 
 SUITE_RUNNER = ".claude/skills/brain-lint/scripts/test_run.py"
 SUITE_TIMEOUT = 3600  # ~20x the measured parallel run (185 s on 12 cores, 0.3.64 release pass)
+FILE_TIMEOUT = 900  # one test file run alone, after a parallel run that did not finish (batch 2, B7)
+RETRY_TOTAL = 7200  # all the file-by-file runs together
 
 
 def _reap(p) -> None:
@@ -3399,10 +3407,14 @@ def suite_failures(tree: Path, start: str, env, timeout=3600) -> tuple:
     did not run failed."""
     if not (tree / start).is_dir():
         return {f"{start}: not there, no test ran"}, "", ""
-    if start == KERNEL_SUITE:  # the tree's parallel runner; a run that does not finish is a named failure
+    late = []
+    if start == KERNEL_SUITE:  # the tree's parallel runner; a run that does not finish is run file by file (B7)
         code, raw, timed_out = run_suite(tree, timeout, env)
         if timed_out:
-            return {f"{start}: {raw}"}, "", ""
+            got = retry_by_file(tree, start, env)
+            if got is None:
+                return {f"{start}: {raw}"}, "", ""
+            code, raw, late = got
     else:  # its own process group too, killed whole when it does not finish (migration 0085)
         folder = start if not start.startswith("-") else "./" + start  # not an option of unittest
         r = _run_group([sys.executable, "-m", "unittest", "discover", "-s", folder], tree, timeout, env)
@@ -3411,12 +3423,49 @@ def suite_failures(tree: Path, start: str, env, timeout=3600) -> tuple:
         code, raw = r[0], r[1] + r[2]
     out = unrooted(raw, tree)
     ran = re.findall(r"^Ran (\d+) tests?", out, re.M)  # the last: a parallel run's summary comes last
-    if code == 5 or (ran and ran[-1] == "0"):  # exit 5 only since Python 3.12
+    if not late and (code == 5 or (ran and ran[-1] == "0")):  # exit 5 only since Python 3.12
         return {f"{start}: no test ran"}, failure_output(out), out
-    if code == 0:
+    if code == 0 and not late:
         return set(), "", ""
-    keys = {f"{name} ({where})" for name, where in FAIL_RE.findall(out)} or {f"exit {code}"}
-    return keys, failure_output(out), out
+    keys = {f"{name} ({where})" for name, where in FAIL_RE.findall(out)}
+    if not keys and not late:
+        keys = {f"exit {code}"}
+    return keys | set(late), failure_output(out), out
+
+
+def retry_by_file(tree: Path, start: str, env):
+    """(exit code, output, late keys) of the suite run again one test file at a time, FILE_TIMEOUT each and
+    RETRY_TOTAL in all, after a parallel run that did not finish (batch 2, B7: a slow or loaded Mac). A file that
+    does not finish alone, or that the total leaves unstarted, is a late key: unjudged, never "not worse". None
+    when the folder has no test file."""
+    folder = Path(tree) / start
+    files = sorted(p.name for p in folder.glob("test*.py") if p.is_file()) if folder.is_dir() else []
+    if not files:
+        return None
+    t0 = time.monotonic()
+    parts, late, ran, failed = [], [], 0, False
+    for name in files:
+        left = RETRY_TOTAL - (time.monotonic() - t0)
+        if left < 1:
+            late.append(f"{name} (not started): did not finish in {RETRY_TOTAL} s")
+            continue
+        limit = min(FILE_TIMEOUT, left)
+        s0 = time.monotonic()
+        r = _run_group([sys.executable, "-m", "unittest", "discover", "-s", start, "-p", name], tree, limit, env)
+        if r is None:
+            late.append(f"{name}: did not finish in {FILE_TIMEOUT if limit >= FILE_TIMEOUT else int(limit)} s")
+            continue
+        out = r[1] + r[2]
+        got = re.findall(r"^Ran (\d+) tests?", out, re.M)
+        ran += int(got[-1]) if got else 0
+        failed = failed or r[0] not in (0, 5)
+        parts.append(f"== {name}: exit {r[0]}, {time.monotonic() - s0:.1f} s ==\n{out}")
+    summary = (f"Ran {ran} tests in {len(files)} files, one at a time (after a parallel run over "
+               f"{SUITE_TIMEOUT} s)\n" + ("FAILED\n" if failed or late else "OK\n"))
+    code, log = _judged(1 if failed else (0 if ran else 5), "".join(parts))
+    if late and code == 5:
+        code = 1  # the files that ran had no tests; the late ones are the failures
+    return code, log + summary, late
 
 
 def unjudged(key: str) -> bool:
@@ -3632,10 +3681,30 @@ def before_checks(source: Path, folders: list, jobs: list, env, excludes=()) -> 
     return out
 
 
-def verify(source: Path, target: Path, doc: dict, rendered: dict, suites: bool, env) -> tuple:
+def clean_failures(release: Path, doc: dict, env) -> set:
+    """Failing kernel tests of a clean install of the same release and values in a temporary folder, deleted after
+    (batch 2, B8, the updater's R3). Only keys that name a test count; a run that gives no verdict, or a file that
+    crashed, excuses nothing."""
+    tmp = Path(tempfile.mkdtemp(prefix="pangea-clean-install-"))
+    try:
+        install(release, tmp / "brain", doc, env)
+        keys = suite_failures(tmp / "brain", KERNEL_SUITE, env)[0]
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        keys = set()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {k for k in keys if not unjudged(k) and not re.search(r"\(exit -?\d+\)$", k)}
+
+
+def verify(source: Path, target: Path, doc: dict, rendered: dict, suites: bool, env, released=None,
+           between=None, release=None) -> tuple:
     """(failures, failure output, same as before, whole logs). The brain must work as it did (the owner, 2026-11-07): its own
-    tests and its jobs' --dry-run run on a clone of the source and on the new brain; only what got worse fails."""
+    tests and its jobs' --dry-run run on a clone of the source and on the new brain; only what got worse fails.
+    A kernel test that also fails on a clean install of the release is the release's own failure (batch 2, B8):
+    appended to `released` when given, never a failure of this brain. The owner's files are never replaced for it."""
     failures = [{"check": "nothing lost", "detail": x} for x in nothing_lost(source, target, doc, rendered, env)]
+    if between:  # after the copies are checked, before the lint reads the links (B18)
+        between()
     run_env = {**clean_env(env), "PYTHONDONTWRITEBYTECODE": "1"}
     tails, same, logs = {}, [], {}
     checks = {}
@@ -3655,6 +3724,11 @@ def verify(source: Path, target: Path, doc: dict, rendered: dict, suites: bool, 
             keys, tail, whole = {f"could not run: {type(exc).__name__}"}, "", ""
         old = before["tests"].get(folder, set()) if folder else set()
         worse, kept = compared(keys, old)
+        if released is not None and label == "the kernel's test suite" and any(not unjudged(k) for k in worse):
+            clean = clean_failures(release, doc, run_env)
+            excused = sorted(k for k in worse if k in clean)
+            released += excused
+            worse = [k for k in worse if k not in clean]
         same += [f"{label}: {k}" for k in kept]
         failures += [{"check": label, "detail": k} for k in worse]
         if tail and worse:
@@ -3748,6 +3822,22 @@ def write_report(target: Path, doc: dict, failures: list, tails: dict, logs=None
     return str(path)
 
 
+def review_release(tgt: Path, doc: dict, inst, released: list, env, who) -> str:
+    """The release's own failures as open review items in the new brain (source "migrate"), for its first session
+    to fix (batch 2, D1), and named in the migration note, committed."""
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(tgt), env=env, capture_output=True, text=True)
+    path = inst.write_review(tgt, doc["release"], head.stdout.strip() or None, released, source="migrate")
+    rel = note_path(doc["name"])
+    text = (tgt / rel).read_text(encoding="utf-8", errors="backslashreplace")
+    text = text.rstrip("\n") + ("\n\n## Release tests failing also on a clean install\n\n"
+                                "Not this brain's failures: open items in `" + path + "` for the first session to fix "
+                                "(security ones first), never by loosening a test.\n\n"
+                                + "".join(f"- `{k}`\n" for k in released))
+    put(tgt, rel, text.encode("utf-8", "backslashreplace"))
+    commit(tgt, "migrated: release failures noted", [rel], env=env, identity=who)
+    return path
+
+
 def apply(source, target, release, plan_file=None, env=None, suites=True, auto=False) -> dict:
     release = Path(release).resolve()
     source, several = one_or_many(source)
@@ -3817,8 +3907,23 @@ def apply(source, target, release, plan_file=None, env=None, suites=True, auto=F
         commit(tgt, "migrated: record", recorded, env=env, identity=who,
                body=f"Where this brain came from, and what the owner should read: {note_path(doc['name'])}.")
         r.update(counts=counts, source_digest=doc["digest"])
-        failures, tails, same, logs = verify(src, tgt, doc, rendered, suites, env)
+        def between():  # batch 2, B18: as apply_many does
+            aimed = re_aim_links(tgt, doc, src)
+            if aimed:
+                ignored = set(stdout_of(git(tgt, "check-ignore", "--stdin", "-z", env=env, check=False,
+                                            stdin=b"\0".join(x.encode("utf-8") for x in aimed) + b"\0")).split("\0"))
+                aimed = [x for x in aimed if x not in ignored]  # a private file is fixed in place, never staged
+            if aimed:
+                commit(tgt, "migrated: links re-aimed", aimed, env=env, identity=who,
+                       body="Relative links that the placement broke now point where their files are; each is "
+                            "listed in the note.")
+        released = []
+        failures, tails, same, logs = verify(src, tgt, doc, rendered, suites, env, released=released,
+                                             between=between, release=release)
         r["same_as_before"] = same
+        if released:
+            r["release_failures"] = released
+            r["review"] = review_release(tgt, doc, inst, released, env, who)
         synced = sync_live(src, tgt, doc, env, failures=failures)
         if synced:
             r["working_state_after_checks"] = synced

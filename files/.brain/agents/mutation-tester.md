@@ -17,7 +17,7 @@ day: "serve quindi un agente separato che scrive i test e introduce errori
 di mutazione"; migration 0062). Evidence: Chi Cong, 2026-10-27
 (chicong115.com): an agent-written change had "92% line coverage. Green
 CI." and "41% of mutants were killed"; "The tests weren't lazy. They were
-mirrors."; his rule is "zero surviving mutants on the scoped lines", the
+mirrors."; the rule there is "zero surviving mutants on the scoped lines", the
 run scoped to the diff. Reapr's guide (a product page, updated 2026-11-02)
 gives the agent rules: "Never change production code to kill a mutant",
 "Never delete or weaken tests", "Assert intended behavior, not current

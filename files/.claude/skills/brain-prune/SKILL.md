@@ -23,7 +23,7 @@ what is still true ({{OWNER}}, 2026-10-17).
   0040; silent since 2026-11-03, migration 0044): the session decides each
   destiny from the evidence and applies it. Nothing is proposed or listed
   to {{OWNER}}; the trace is `.brain/prune-report.md` and the journal line,
-  and he reverts any item by saying so (`git revert`).
+  and they revert any item by saying so (`git revert`).
 - **Delicate destinies** ({{OWNER}}, 2026-12-02; `upkeep.delicate` in
   `.brain/config.md`): retiring a skill or an agent, removing or changing a
   rule in an always-loaded file, deleting a wiki page or a memory with
@@ -63,7 +63,7 @@ what is still true ({{OWNER}}, 2026-10-17).
    Decide one destiny with a one-line reason. Mark what you verified
    (observed) and what you assume.
 3. Apply without waiting and without telling {{OWNER}}. Say something only
-   when he started the run himself ("potiamo il brain"): then one Italian
+   when the run was started by hand ("potiamo il brain"): then one Italian
    line with the counts per destiny and the report path.
 4. Do the edits for `update` and `move` yourself (move: create the target
    first, then remove or point the source to it). Expire curated memory via

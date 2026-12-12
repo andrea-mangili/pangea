@@ -76,6 +76,25 @@ def without_heredocs(cmd: str) -> str:
     return HEREDOC_RE.sub(lambda m: m.group(3), cmd.replace("\\\n", ""))  # bash drops a line continuation
 
 
+# One command, `python3 [flags] <path>.py [words] <<'TAG'`, nothing after the tag: plain bytes, and quoted
+# spans the shell cannot expand. Any other byte (`;`, `|`, `#`, `\`, `$` ...) fails the match.
+SCRIPT_HEREDOC_RE = re.compile(
+    r"(python3(?: +-[BIuOsSE]+)* +(?!-)[\w./~+@:,%=-]+\.py"
+    r"(?: (?:[A-Za-z0-9_ ./:@=+,%~-]|'[^'\n]*'|\"[^\"\\$`!\n]*\")*)?) ?<<(['\"])(\w+)\2[ \t]*", re.A)
+
+
+def script_heredoc_head(cmd: str) -> str | None:
+    """The command line of a single quoted heredoc read by a Python script file, whose body is then the
+    script's input (Pangea 0.3.70); None for every other shape, whose body must be read as commands."""
+    first, _, rest = cmd.partition("\n")
+    m = SCRIPT_HEREDOC_RE.fullmatch(first)
+    if not m:
+        return None
+    lines = rest.rstrip("\n").split("\n")
+    # the shell stops at the first line that is the bare tag: it must be the last one
+    return m.group(1) if m.group(3) in lines and lines.index(m.group(3)) == len(lines) - 1 else None
+
+
 QUOTED_SPAN_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 # personal-brain/ob-019: quoted text is blanked only on a line whose every command takes text as data
 # (an allowlist: an unknown command may run its argument as code, so it fails closed).

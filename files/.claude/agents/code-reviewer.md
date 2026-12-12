@@ -108,7 +108,7 @@ when absent) and, from round 2, the state the previous round reviewed.
 From round 2, review only the diff since that state and do not repeat a
 finding already reported unless the fix broke something new. At round 3,
 if any high or medium finding is still open, end with `ready: no` and the
-line `round cap: ask {{OWNER}}`: the lead stops looping and asks him.
+line `round cap: ask {{OWNER}}`: the lead stops looping and asks them.
 
 **Complexity** (observe mode, never a gate). The lead pastes the output of
 `code_size_log.py report`; each complexity hit is a low finding (split or

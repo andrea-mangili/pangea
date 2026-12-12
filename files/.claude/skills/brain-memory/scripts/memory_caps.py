@@ -68,7 +68,7 @@ def text_date(v) -> str:
 def strength(fm: dict) -> tuple[str, int]:
     """(date, seen) an entry is ranked by. Pangea plan item 33: an agent-written insight the night
     job saw again is renewed by its `last_seen` and, on equal dates, the one seen more often stays;
-    a user-said entry keeps its `reviewed_at` and seen 0 (his words are not scores)."""
+    a user-said entry keeps its `reviewed_at` and seen 0 (the owner's words are not scores)."""
     date = text_date(fm.get("reviewed_at"))
     if fm.get("trust") != "agent-written":
         return date, 0

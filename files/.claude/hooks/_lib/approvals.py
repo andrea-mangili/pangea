@@ -17,7 +17,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from brain_common import BrainError, atomic_write, iso, runtime_dir, sha256_text
 
@@ -35,8 +35,12 @@ DEFAULTS: Dict[str, Any] = {
     "words": ["approvo", "approvato", "approvata", "approvati", "approviamo", "procedi",
               "procediamo", "confermo", "confermato", "confermata", "applica", "applicalo",
               "vai pure", "fallo pure", "via libera", "hai il via", "il mio via", "il mio ok", "prosegui", "parti con",
-              "parti pure", "vai avanti", "committa", "fai il commit", "fai commit"],
-    "short_words": ["ok", "okay", "sì", "si", "via", "vai", "va bene", "perfetto", "certo"],
+              "parti pure", "vai avanti", "committa", "fai il commit", "fai commit",
+              # English (0.3.70): both sets are always accepted
+              "approve", "approved", "i approve", "go ahead", "proceed", "confirm", "confirmed",
+              "apply it", "do it", "commit it", "green light", "you have my go"],
+    "short_words": ["ok", "okay", "sì", "si", "via", "vai", "va bene", "perfetto", "certo",
+                    "yes", "sure", "go", "fine"],
     "short_max_words": 4,
     # Classes a short word alone never grants: they need a full word (learn-016 c).
     "strong_only_classes": ["delete", "protection", "history"],
@@ -46,9 +50,26 @@ PASTED_RE = re.compile(r"<pasted_content\b.*?(?:</pasted_content\b[^>]*>|\Z)", r
 FENCE_RE = re.compile(r"```.*?(?:```|\Z)", re.S)
 QUOTE_LINE_RE = re.compile(r"^\s*>.*$", re.M)
 QUOTED_TEXT_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")  # learn-055: inline quotes are not typed approval
-NEGATION_RE = re.compile(r"\b(non|no|mai|nessun[oa]?|niente|aspetta|stop|fermati|annulla)\b", re.I)
+NEGATION_RE = re.compile(r"\b(non|no|mai|nessun[oa]?|niente|aspetta|stop|fermati|annulla|"
+                         r"not|never|\w+n't|dont|cannot|without|wait|cancel|hold\s+on)\b", re.I)
 ITEM_PREFIX_RE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s*")
-NEGATED_VERB_RE = re.compile(r"\b(non|no|mai)\b\W+(?:\w+\W+){0,2}(proced|approv|conferm|applic)", re.I)
+NEGATED_VERB_RE = re.compile(r"\b(non|no|mai|not|\w+n't|dont|cannot|never|without)(?![\w'])\W+(?:[\w']+\W+){0,2}"
+                             r"(proced|approv|conferm|applic|proceed|confirm|apply|applied)", re.I)
+# English approval words are also everyday words ("the confirm button", "why did you do it?"), so
+# unlike the Italian ones they count only as an instruction: at the start of the clause or after one
+# of these words, in a clause that is no question and holds no word of ENGLISH_BLOCKERS before them.
+ENGLISH_WORDS = frozenset(("approve", "approved", "i approve", "go ahead", "proceed", "confirm", "confirmed",
+                           "apply it", "do it", "commit it", "green light", "you have my go",
+                           "yes", "sure", "go", "fine"))
+ENGLISH_LEADS = frozenset("""i we you can may please ok okay yes yep sure fine good great perfect thanks now then
+and so just also hereby do let's lets it's that's all looks sounds sì si""".split())
+ENGLISH_BLOCKERS = frozenset("""why how what who which whether if when before until unless should would could did
+does""".split())
+ENGLISH_NOUNS_AFTER = frozenset("button buttons dialog label prompt step message word page screen".split())
+# "fine" is also Italian ("fine giornata", "fine sessione"): it counts only alone or before one of these.
+FINE_AFTER = frozenset("by with thanks thank then for go".split())
+# A request to the agent, not an approval: "can you do it", "will you confirm", "please confirm the backup".
+REQUEST_BEFORE = (("can", "you"), ("will", "you"), ("you",))
 # Idioms where a short word is not an answer ("e così via", "via mail"): removed
 # before the short-word match (learn-016 follow-up).
 IDIOM_RE = re.compile(r"\b(?:e\s+)?cos[iì]\s+via\b|\bvia\s+(?:dicendo|mail|e-?mail|email|ssh|web|posta|chat|"
@@ -81,7 +102,7 @@ def _clean(prompt: str) -> str:
     text = PASTED_RE.sub(" ", prompt or "")
     text = FENCE_RE.sub(" ", text)
     text = QUOTE_LINE_RE.sub(" ", text)
-    return QUOTED_TEXT_RE.sub(" ", text)
+    return QUOTED_TEXT_RE.sub(" ", text).replace("’", "'")  # a typed curly apostrophe: don’t = don't
 
 
 def looks_like_command_output(text: str) -> bool:
@@ -94,19 +115,42 @@ def is_task_notification(prompt: str) -> bool:
     return bool(NOTIFICATION_RE.search(_clean(prompt)))
 
 
-def _segments(text: str) -> List[str]:
-    parts: List[str] = []
+def _segments(text: str) -> List[Tuple[str, str]]:
+    """(clause, what ends it) per clause; a mark glued to the next word ("confirm.py") ends in "x"."""
+    parts: List[Tuple[str, str]] = []
     for line in text.splitlines():
         line = ITEM_PREFIX_RE.sub("", line)
-        parts.extend(p.strip() for p in re.split(r"[,;.!?:]+", line) if p.strip())
+        for m in re.finditer(r"([^,;.!?:]+)([,;.!?:]*)", line):
+            if m.group(1).strip():
+                glued = m.group(2) == "." and re.match(r"\w", line[m.end():])
+                parts.append((m.group(1).strip(), m.group(2) + ("x" if glued else "")))
     return parts
 
 
-def _has_phrase(segment: str, phrases: Iterable[str]) -> Optional[str]:
+def _english_instruction(low: str, m: "re.Match[str]", end: str) -> bool:
+    """True when the English word found at `m` in the clause `low` reads as the owner's instruction."""
+    if "?" in end or (end.endswith("x") and m.end() == len(low)):
+        return False
+    if low[max(m.start() - 1, 0):m.start()] in ("'", "`") or low[m.end():m.end() + 1] in ("'", "`"):
+        return False  # quoted word or inline code
+    before = re.findall(r"[\w'`]+", low[:m.start()])
+    after = re.findall(r"[\w']+", low[m.end():])
+    if after and after[0] in ENGLISH_NOUNS_AFTER:
+        return False
+    word = m.group(0)
+    if word == "fine" and after and after[0] not in FINE_AFTER:
+        return False
+    if any(tuple(before[-len(t):]) == t for t in REQUEST_BEFORE) or (word == "confirm" and before[-1:] == ["please"]):
+        return False
+    return not before or (before[-1] in ENGLISH_LEADS and not ENGLISH_BLOCKERS.intersection(before))
+
+
+def _has_phrase(segment: str, phrases: Iterable[str], end: str = "") -> Optional[str]:
     low = segment.lower()
     for ph in phrases:
-        if re.search(r"(?<![\w])" + re.escape(ph.lower()) + r"(?![\w])", low):
-            return ph
+        for m in re.finditer(r"(?<![\w])" + re.escape(ph.lower()) + r"(?![\w])", low):
+            if ph.lower() not in ENGLISH_WORDS or _english_instruction(low, m, end):
+                return ph
     return None
 
 
@@ -127,11 +171,11 @@ def classify_approval(prompt: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
     if NEGATED_VERB_RE.search(cleaned):
         return {"approved": False, "strong": False, "match": None, "reason": "negated approval verb"}
     output = looks_like_command_output(cleaned)
-    for seg in _segments(cleaned):
-        strong = _has_phrase(seg, s["words"])
+    for seg, end in _segments(cleaned):
+        strong = _has_phrase(seg, s["words"], end)
         weak = None
         if not strong and not output and len(seg.split()) <= int(s["short_max_words"]):
-            weak = _has_phrase(IDIOM_RE.sub(" ", seg), s["short_words"])
+            weak = _has_phrase(IDIOM_RE.sub(" ", seg).strip(), s["short_words"], end)
         hit = strong or weak
         if not hit:
             continue

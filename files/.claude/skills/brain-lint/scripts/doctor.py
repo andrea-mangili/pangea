@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -282,6 +283,60 @@ def check_secrets(root: Path) -> None:
         add("OK", "migration secrets", f"{len(paths)} secret file(s) of the old folder in place")
 
 
+def read_brain_config(root: Path) -> dict:
+    try:
+        m = re.search(r"```json brain-config[ \t]*\n(.*?)\n```", (root / ".brain/config.md").read_text(encoding="utf-8"), re.S)
+        cfg = json.loads(m.group(1)) if m else {}
+    except (OSError, ValueError):
+        return {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def check_night(root: Path) -> None:
+    """The night job's effective mode and whether it can find `claude` (Pangea 0.3.70 R6); never a FAIL."""
+    night = read_brain_config(root).get("night")
+    night = night if isinstance(night, dict) else {}
+    mode = night.get("mode", "shadow")
+    if mode == "off":
+        add("WARN", "night", "the night job is off: the brain does not learn from finished sessions",
+            'set "night": {"mode": "shadow"} in .brain/config.md (night.mode shadow, or live)')
+        return
+    if mode not in ("shadow", "live"):
+        add("WARN", "night", f"unknown mode {str(mode)[:40]!r}: the night job fails every night",
+            "set night.mode in .brain/config.md to shadow, live or off")
+        return
+    add("OK", "night", f"mode {mode}" + (" (default)" if "mode" not in night else ""))
+    configured = night.get("claude")
+    on_path = bool(shutil.which("claude"))  # the job's own fallback (night_consolidate.claude_path)
+    p = Path(os.path.expanduser(str(configured or "~/.local/bin/claude")))
+    found = p.is_file() and os.access(p, os.X_OK)
+    if configured:
+        where = f"night.claude {configured} is missing or not executable"
+    else:
+        found = found or on_path
+        where = "claude is not on PATH nor in ~/.local/bin"
+    if not found:
+        add("WARN", "night claude", where + (": the night job uses the claude on PATH instead" if on_path
+                                             else ": the night job cannot run"),
+            'set night.claude in .brain/config.md to the full path `which claude` prints in Terminal')
+
+
+def check_git(root: Path) -> None:
+    """A repository whose owner never committed (unborn HEAD): updates need a first commit (0.3.70 R6)."""
+    if not (root / ".git").exists():
+        return
+    try:
+        p = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", "HEAD"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    if p.returncode != 0:
+        add("WARN", "git", "no commit yet: the brain's history starts at its next update",
+            "open a session (the updater makes the first commit), or run `git add -A` and `git commit -m first`")
+    else:
+        add("OK", "git", "history present")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(HERE.parents[3]))
@@ -297,6 +352,8 @@ def main(argv=None) -> int:
     check_excluded_scripts(root)
     check_library_path()
     check_pangea(root)
+    check_night(root)
+    check_git(root)
     failed = any(r["level"] == "FAIL" for r in results)
     if a.json:
         print(json.dumps({"root": str(root), "ok": not failed, "results": results}, indent=1, ensure_ascii=False))

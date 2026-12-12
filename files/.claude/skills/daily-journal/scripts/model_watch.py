@@ -100,7 +100,7 @@ def families_in_use(root: Path, cfg: dict, seen: dict) -> list[str]:
         if m:
             found.add(m.group(1))
     night = cfg.get("night") if isinstance(cfg.get("night"), dict) else {}
-    if str(night.get("mode") or "off") != "off":
+    if str(night.get("mode") or "shadow") != "off":  # absent: shadow, as in night_consolidate.py
         m = ALIAS_RE.search(str(night.get("model") or "sonnet").lower())
         if m:
             found.add(m.group(1))
@@ -200,7 +200,7 @@ def night_family(cfg: dict) -> str | None:
     """The family whose alias the night worker runs on, or None when the night job is off or
     configured on an exact id (then it is never pinned nor shadowed: no shadow site)."""
     night = cfg.get("night") if isinstance(cfg.get("night"), dict) else {}
-    if str(night.get("mode") or "off") == "off":
+    if str(night.get("mode") or "shadow") == "off":
         return None
     model = str(night.get("model") or "sonnet")
     if parse_id(model):

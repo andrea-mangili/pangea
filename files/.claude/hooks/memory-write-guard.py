@@ -29,6 +29,7 @@ from brain_common import (  # noqa: E402
 )
 from secret_patterns import SECRET_FILE_RE, scan_secrets  # noqa: E402
 import approvals  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 import shell_guard  # noqa: E402
 
 RELEASE_SIGNERS = ".claude/skills/daily-journal/pangea-signers"
@@ -90,13 +91,54 @@ QUOTED_RE = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
 def excluded_python(root) -> dict:
-    """{script name: path as written} for each `python3 <path>.py` entry of sandbox.excludedCommands."""
+    """{script name: [paths as written]} for the `python3 <path>.py` entries of sandbox.excludedCommands."""
     out = {}
     for entry in shell_guard.excluded_entries(root):
         words = entry.split()
         if len(words) >= 2 and words[0] == "python3" and words[1].endswith(".py"):
-            out.setdefault(Path(words[1]).stem, words[1])
+            paths = out.setdefault(Path(words[1]).stem, [])
+            if words[1] not in paths:
+                paths.append(words[1])
     return out
+
+
+def own_script(word, excluded, root, cwd) -> bool:
+    """True when `word` is the brain's own script that only shares its file name with an excluded one
+    (Pangea 0.3.70): an existing file inside the brain, outside `.claude/`, whose path does not end like
+    an excluded path (from another folder the bare form would run it) and whose bytes are not those of an
+    excluded script. Anything that cannot be told apart is not."""
+    try:
+        p = os.path.expanduser(word)
+        if not os.path.isabs(p):
+            if cwd is None:
+                return False
+            p = os.path.join(str(cwd), p)
+        real, brain = os.path.realpath(p), os.path.realpath(str(root))
+        if not os.path.isfile(real) or not shell_guard._under(real, brain) \
+                or shell_guard._under(real, os.path.join(brain, ".claude")):
+            return False
+        spellings = [shell_guard.path_key(x) for x in (real, os.path.normpath(p))]
+        for rel in excluded:
+            tail = os.sep + shell_guard.path_key(os.path.normpath(rel)).lstrip(os.sep)
+            if any(s.endswith(tail) for s in spellings):
+                return False
+            target = os.path.realpath(os.path.join(brain, os.path.expanduser(rel)))
+            if shell_guard.same_path(target, real):
+                return False
+            if os.path.exists(target) and Path(target).read_bytes() == Path(real).read_bytes():
+                return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def known_place(head, root, cwd) -> bool:
+    """The script of a `script_heredoc_head` line is inside the brain or in ~/.claude/skills. Known limit:
+    a brain script that runs its own input as commands is not told apart."""
+    word = next(w for w in head.split(" ")[1:] if w and not w.startswith("-"))
+    path = os.path.normpath(os.path.join(str(cwd or root), os.path.expanduser(word)))
+    skills = os.path.expanduser("~/.claude/skills") + os.sep
+    return path.startswith(skills) or os.path.realpath(path).startswith(os.path.realpath(str(root)) + os.sep)
 
 
 def excluded_not_bare(cmd, scripts=None, root=None, cwd=None):
@@ -115,16 +157,22 @@ def excluded_not_bare(cmd, scripts=None, root=None, cwd=None):
     # Decided on the words the shell runs, not on the raw text (round-6 S2): `p'ython3'`, `\python3`,
     # `brain_mo've'.py` are the same command. Only the script as the interpreter's first argument counts (S5).
     root_s = str(root) if root is not None else os.getcwd()
+    # a `cd` on the line moves the folder a relative path is read from: such a path is not looked up
+    moves = any(w in ("cd", "pushd", "popd") for s in segments for w in s)
     for seg in segments:
         j = shell_guard.python_script_index(seg, names, root_s)
         if j is None:
             continue
         name = Path(seg[j]).stem
         rel = scripts.get(name)
+        known = rel or [str(p.relative_to(root_s)) for p in
+                        sorted(Path(root_s).glob(f".claude/skills/*/scripts/{name}.py"))]
+        if not (moves and not os.path.isabs(os.path.expanduser(seg[j]))) and own_script(seg[j], known, root_s, cwd):
+            continue
         if len(segments) > 1 or not shell_guard.plain_line(cmd):  # round-8 U1: plain bytes, one command
             return name, "plain"
         shape = (j == 1 and seg[0] == "python3"
-                 and (seg[1] == rel if rel else bool(EXCLUDED_BARE_RE.match(f"python3 {seg[1]}")))
+                 and (seg[1] in rel if rel else bool(EXCLUDED_BARE_RE.match(f"python3 {seg[1]}")))
                  and not any(t and all(c in "<>&" for c in t) for t in seg)
                  and not (name == "research_fetch" and "-B" in seg[2:]))
         if not shape:
@@ -394,7 +442,7 @@ def decide_bash(root, cfg, ti, cwd=None):
                             f"({root}): its path is read from the shell's folder ({cwd or 'unknown'}). "
                             f"Run `cd {root}` alone first, then the command alone.")
         return "deny", (f"{script}.py must run as a bare command, or the Bash sandbox catches it: exactly "
-                        f"`python3 {scripts.get(script, f'.claude/skills/<skill>/scripts/{script}.py')} <args>` "
+                        f"`python3 {scripts.get(script, [f'.claude/skills/<skill>/scripts/{script}.py'])[0]} <args>` "
                         "from the brain root: no environment prefix, interpreter option, other python, pipe, "
                         "&&, ;, cd, redirect or absolute path. Rerun it alone.")
     why = shell_guard.git_boundary(root, cfg, cmd, cwd)
@@ -419,7 +467,10 @@ def decide_bash(root, cfg, ti, cwd=None):
     text = shell_guard.command_text(cmd)  # quoted text that only names a command is data (ob-019)
     if JOURNAL_GATED_CMD_RE.search(text):
         return "ask:reopen", "reopening or retro-creating a journal day requires {{OWNER}}'s confirmation"
-    if BASH_RM_RF_RE.search(text) and not temp_only_delete(cmd, root):
+    head = shell_guard.script_heredoc_head(cmd)  # the body is a script's input: only its line is read
+    if head is not None and not known_place(head, root, cwd):
+        head = None
+    if BASH_RM_RF_RE.search(text if head is None else shell_guard.command_text(head)) and not temp_only_delete(cmd, root):
         return "ask:delete", ("recursive forced deletion requires {{OWNER}}'s confirmation. Inside a temp root or "
                               "the brain it needs none, but only as one bare `rm` with absolute paths: no `;`, "
                               "`&&`, pipe or redirect in the same command")
@@ -491,7 +542,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain memory-write-guard: input non valido ({exc})."})
+        emit({"systemMessage": text("hook.invalid_input", safe_config(), hook="memory-write-guard", exc=exc)})
         return 0
     event_name = event.get("hook_event_name") or "PreToolUse"
     tool = event.get("tool_name")
@@ -525,7 +576,8 @@ def main() -> int:
         if governed:
             respond(event_name, "deny", f"guard error ({type(exc).__name__}); failing closed for a governed path")
         else:
-            emit({"systemMessage": f"⚠️ brain memory-write-guard: errore interno ({type(exc).__name__}); nessuna decisione."})
+            emit({"systemMessage": text("guard.internal_error", safe_config(), hook="memory-write-guard",
+                                        exc=type(exc).__name__)})
     return 0
 
 

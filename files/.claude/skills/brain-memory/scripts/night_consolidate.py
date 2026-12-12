@@ -107,12 +107,12 @@ except ImportError as _exc:
     if getattr(_exc, "name", None) != "error_triage":  # the module is there but broken: say so each night
         TRIAGE_IMPORT_ERROR = f"{type(_exc).__name__}: {_exc}"[:200]
 
-DEFAULTS = {"mode": "off", "model": "sonnet", "max_budget_usd": 1.0, "claude": "~/.local/bin/claude",
+DEFAULTS = {"mode": "shadow", "model": "sonnet", "max_budget_usd": 1.0, "claude": "~/.local/bin/claude",
             "window_days": 3, "idle_minutes": 30, "input_max_chars": 60000, "session_max_chars": 12000,
             "lessons_per_target": 5, "review_days": 30,
             "push_script": ".claude/skills/daily-journal/scripts/brain_push.py",
             "weekly_day": 6, "catchup_after": "05:00", "weekly_window_days": 7, "weekly_budget_usd": 2.0, "weekly_input_max_chars": 150000,
-            "prompt_audit": False, "prompt_audit_budget_usd": 1.0}
+            "prompt_audit": True, "prompt_audit_budget_usd": 1.0}
 MODES = ("off", "shadow", "live")
 ADDITIVE = ("add", "extend", "specialize", "learning")
 TO_REVIEW = ("update", "supersede", "conflict", "prune", "unread", "narrow", "fold")
@@ -1171,7 +1171,7 @@ def apply_live(root: Path, date: str, accepted: list, skills: dict, memory: str,
 
     def score(mid: str, contested: bool) -> None:
         """Item 33: a keep raises an agent-written insight's `seen:` and `last_seen:` (once a night),
-        a conflict adds `contested_at:`; user-said insights are never scored (his words are not scores)."""
+        a conflict adds `contested_at:`; user-said insights are never scored (the owner's words are not scores)."""
         rel = f"memory/insights/{mid}.md"
         f = root / rel
         if ((mid, contested) in scored or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", mid)
@@ -1656,6 +1656,60 @@ def triage_step(root: Path, cfg: dict, today: str, box: dict) -> None:
         box["triage_written"] = res["written"]
 
 
+CONFIG_BLOCK = re.compile(r"```json brain-config[ \t]*\n(.*?)\n```", re.S)
+PROMOTE_AFTER = 2  # good shadow nights in a row before the job goes live by itself ({{OWNER}}, 2026-12-11)
+
+
+def promote_step(root: Path, s: dict, state: dict, today: str, accepted: list, rejected: list, out: dict) -> None:
+    """Count a good shadow night (0.3.70 R2): at least one accepted operation, or none rejected; a night
+    that rejected every operation resets the count. After PROMOTE_AFTER in a row, set night.mode live
+    and commit .brain/config.md alone. A dirty config defers (the count stays); a mode set by hand wins,
+    so the job promotes itself once: shadow after a promotion is the owner's choice."""
+    if state.get("promoted_at"):
+        return
+    if not accepted and rejected:
+        state["good_shadow"] = 0
+        return
+    if state.get("good_shadow") and state.get("good_shadow_date") == today:
+        return  # a forced second run of the same day is the same night
+    state["good_shadow_date"] = today
+    state["good_shadow"] = min(int(state.get("good_shadow") or 0) + 1, PROMOTE_AFTER)
+    if state["good_shadow"] < PROMOTE_AFTER:
+        return
+    rel = ".brain/config.md"
+    f = root / rel
+    if not tracked_clean(root, rel):
+        out["promotion"] = "deferred: .brain/config.md has uncommitted changes"
+        return
+    try:
+        text = f.read_text(encoding="utf-8")
+        m = CONFIG_BLOCK.search(text)
+        conf = json.loads(m.group(1)) if m else None
+    except (OSError, ValueError) as exc:
+        out["promotion"] = f"deferred: config unreadable ({clean(str(exc), 120)})"
+        return
+    night = conf.get("night", {}) if isinstance(conf, dict) else None
+    if not isinstance(night, dict):
+        out["promotion"] = "deferred: no brain-config block with a night object"
+        return
+    if night.get("mode", "shadow") != "shadow":  # set by hand meanwhile: the owner wins
+        out["promotion"] = f"skipped: night.mode is {clean(str(night.get('mode')), 20)!r}"
+        state["good_shadow"] = 0
+        return
+    night["mode"] = "live"
+    conf["night"] = night
+    atomic_write(f, text[:m.start(1)] + json.dumps(conf, indent=2, ensure_ascii=False) + text[m.end(1):])
+    state["promoted_at"] = today
+    state["good_shadow"] = 0
+    out["promoted"] = True
+    ok, note = push(root, s, [rel], [f"night: live after {PROMOTE_AFTER} good shadow nights ({today})",
+                                     "The night consolidation job promoted itself from shadow to live "
+                                     "(night_consolidate.py, Pangea 0.3.70). To undo: set night.mode to "
+                                     "shadow or off in .brain/config.md, or git revert this commit."])
+    if not ok:
+        out["promotion_commit_error"] = note
+
+
 def _run(root: Path, claude_arg: str | None, force: bool, catch_up: bool, box: dict) -> dict:
     cfg = load_config(root)
     s = settings(cfg)
@@ -1675,6 +1729,7 @@ def _run(root: Path, claude_arg: str | None, force: bool, catch_up: bool, box: d
     def fail(reason: str) -> dict:
         state["failures"] = int(state.get("failures") or 0) + 1
         state["last_error"] = reason
+        state["good_shadow"] = 0  # a failed night breaks the run of good shadow nights (0.3.70 R2.2)
         save_state(d, state)
         return {"result": "failed", "reason": reason}
 
@@ -1786,6 +1841,9 @@ def _run(root: Path, claude_arg: str | None, force: bool, catch_up: bool, box: d
     state.update({"last_date": today, "failures": 0, "last_error": None, "read": read})
     save_state(d, state)
     out["report"] = str((d / name).relative_to(root))
+    if s["mode"] == "shadow" and sel["sessions"]:  # only a night that read a session counts (R2.1)
+        promote_step(root, s, state, today, accepted, rejected, out)
+        save_state(d, state)
     # After the night's own work is saved and committed: the shadow call cannot delay or lose it,
     # and check_ops holds the inputs the used run was validated against.
     shadow = shadow_run(root, cfg, claude, s, plan, prompt, {"accepted": len(accepted), "rejected": len(rejected)},

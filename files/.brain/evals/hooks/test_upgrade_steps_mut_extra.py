@@ -461,7 +461,8 @@ class RunTest(Base):
         self.assertEqual(len(out["ran"]), 1)
 
     def test_the_real_step_list_has_the_memory_layout_step(self):
-        self.assertEqual([s[0] for s in M.STEPS], ["0.3.64-memory-layout"])
+        self.assertEqual([s[0] for s in M.STEPS],
+                         ["0.3.64-memory-layout", "0.3.70-conversation-language"])
         self.assertIs(M.STEPS[0][1], M.memory_layout)
 
 
@@ -812,8 +813,10 @@ class CommandLineTest(Base):
     def test_it_runs_standalone_and_prints_one_json_object(self):
         r = self.cli("run", "--dry-run", "--root", str(self.root))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout), {
-            "ran": [], "waiting": [{"id": "0.3.64-memory-layout",
+        out = json.loads(r.stdout)
+        self.assertEqual([x["id"] for x in out.pop("ran")], ["0.3.70-conversation-language"])
+        self.assertEqual(out, {
+            "waiting": [{"id": "0.3.64-memory-layout",
                                     "why": "memory_archive.py not in this kernel yet"}],
             "deferred": [], "failed": []})
 

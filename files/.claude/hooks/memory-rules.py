@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_lib"))
 
 from brain_common import BrainError, confine, emit, find_root, load_config, read_stdin_json  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 PARTS = 2
 TYPES = {"preference", "constraint", "feedback"}
@@ -260,7 +261,7 @@ def main() -> int:
     try:
         read_stdin_json()
     except BrainError as exc:
-        failed(f"⚠️ brain memory-rules: input non valido ({exc}); regole non caricate.", f"invalid hook input: {exc}")
+        failed(text("rules.invalid_input", safe_config(), exc=exc), f"invalid hook input: {exc}")
         return 0
     try:
         root = find_root()
@@ -270,7 +271,7 @@ def main() -> int:
         problems: list = []
         found = rules(root, mem_dir, problems)
         if part == 1 and problems and not found:  # rb-177: nothing loaded because reading failed
-            emit({"systemMessage": f"⚠️ brain memory-rules: {len(problems)} fonti illeggibili; regole non caricate da lì",
+            emit({"systemMessage": text("rules.unreadable", cfg, n=len(problems)),
                   "hookSpecificOutput": {"hookEventName": "SessionStart",
                                          "additionalContext": header(part, mem_dir) + "\n\n" + unavailable_note(problems)}})
             return 0
@@ -318,12 +319,11 @@ def main() -> int:
                 if shown:
                     where = "open " + ", ".join(shown) + (more if len(shown) < len(pages_) else "")
             body += note.format(where=where)
-            out["systemMessage"] = (f"⚠️ brain memory-rules: {rest} regole più vecchie non caricate "
-                                    f"(oltre {PARTS} blocchi); restano in {mem_dir}/insights/")
+            out["systemMessage"] = text("rules.older", cfg, n=rest, parts=PARTS, where=mem_dir)
         note = ""
         if part == 1 and problems:
             note = "\n\n" + unavailable_note(problems)
-            warn = f"⚠️ brain memory-rules: {len(problems)} fonti illeggibili; regole non caricate da lì"
+            warn = text("rules.unreadable", cfg, n=len(problems))
             out["systemMessage"] = warn + ("\n" + out["systemMessage"] if out.get("systemMessage") else "")
         out["hookSpecificOutput"] = {
             "hookEventName": "SessionStart",
@@ -331,9 +331,9 @@ def main() -> int:
         }
         emit(out)
     except BrainError as exc:
-        failed(f"⚠️ brain memory-rules: {exc}; regole non caricate.", str(exc))
+        failed(text("rules.error", safe_config(), exc=exc), str(exc))
     except Exception as exc:
-        failed(f"⚠️ brain memory-rules: errore interno ({type(exc).__name__}); regole non caricate.",
+        failed(text("rules.internal_error", safe_config(), exc=type(exc).__name__),
                f"internal error {type(exc).__name__}")
     return 0
 

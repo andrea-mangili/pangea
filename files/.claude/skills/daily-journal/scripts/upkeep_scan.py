@@ -196,6 +196,36 @@ def pangea_review(root: Path) -> dict | None:
     return {"id": "pangea-review", "procedure": "daily-journal", "files": files, "count": count} if files else None
 
 
+def weekly_review_due(root: Path, cfg: dict, today: dt.date) -> dict | None:
+    """The weekly source review (Pangea 0.3.70 R4): due when `rituals.weekly_review` is not false, the
+    source registry has an active src- row, and this ISO week's report does not exist yet."""
+    rituals = cfg.get("rituals") if isinstance(cfg.get("rituals"), dict) else {}
+    if rituals.get("weekly_review", True) is False:
+        return None
+    try:
+        rows = (root / ".brain" / "source-registry.md").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    if not any(r.strip().startswith("| src-") and "active" in [c.strip() for c in r.split("|")] for r in rows):
+        return None
+    y, w, _ = today.isocalendar()
+    week = f"{y}-W{w:02d}"
+    if any((root / "reports" / "weekly").glob(f"*/{week}.md")):  # a week may be filed under either month
+        return None
+    return {"id": "weekly-review", "procedure": "source-watch", "week": week}
+
+
+def scope_due(root: Path) -> dict | None:
+    """The scope interview (0.3.70 R5): due while .brain/scope.md is missing or says status: not-defined."""
+    try:
+        text = (root / ".brain" / "scope.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"id": "scope", "procedure": "define-scope"}
+    m = re.search(r"^status:\s*([^\s#]+)", text, re.M)
+    status = m.group(1).strip("\"'") if m else ""  # YAML may quote the scalar
+    return {"id": "scope", "procedure": "define-scope"} if status == "not-defined" else None
+
+
 def scan(root: Path, today: dt.date, idle_threshold: int, refresh_max: int, curate_every: int = 7) -> dict:
     cfg = load_config(root)
     mode = (cfg.get("upkeep") or {}).get("mode", "autonomous")
@@ -256,6 +286,9 @@ def scan(root: Path, today: dt.date, idle_threshold: int, refresh_max: int, cura
     review = pangea_review(root)
     if review:
         due.append(review)
+    for item in (weekly_review_due(root, cfg, today), scope_due(root)):
+        if item:
+            due.append(item)
 
     return {"ok": True, "mode": mode, "today": today.isoformat(), "idle_days": idle,
             "after_idle": idle is not None and idle >= idle_threshold,

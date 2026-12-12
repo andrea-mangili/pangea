@@ -32,6 +32,7 @@ from brain_common import (  # noqa: E402
 )
 from brain_common import is_cloud  # noqa: E402
 import reply_language  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 INTERVAL_MIN = 30
 MIN_WRITES = 3
@@ -94,7 +95,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-checkpoint: input non valido ({exc})."})
+        emit({"systemMessage": text("hook.invalid_input", safe_config(), hook="journal-checkpoint", exc=exc)})
         return 0
     try:
         if event.get("hook_event_name") != "Stop":
@@ -171,9 +172,10 @@ def main() -> int:
             ),
         })
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-checkpoint: {exc}."})
+        emit({"systemMessage": text("hook.error", safe_config(), hook="journal-checkpoint", exc=exc)})
     except Exception as exc:
-        emit({"systemMessage": f"⚠️ brain journal-checkpoint: errore interno ({type(exc).__name__})."})
+        emit({"systemMessage": text("hook.internal_error", safe_config(), hook="journal-checkpoint",
+                                    exc=type(exc).__name__)})
     return 0
 
 

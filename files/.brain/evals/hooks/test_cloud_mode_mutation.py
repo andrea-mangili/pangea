@@ -24,6 +24,9 @@ import cloud_catchup as cc  # noqa: E402
 GITENV = acc.GITENV
 
 
+EN = {"conversation_language": "en"}
+
+
 class PushGuardMutationTests(rev._helpers_only(acc.AcceptanceCloudPushGuardTests)):
     """R3.3: more shell shapes that update main; and shapes that do not."""
 
@@ -253,11 +256,11 @@ class CatchUpUnitTests(unittest.TestCase):
         self.g(self.root, "remote", "set-url", "origin", str(self.tmp / "does-not-exist.git"))
         out = cc.catch_up(self.root)
         self.assertEqual(out["state"], "fetch-failed")
-        self.assertIn("Catch-up not possible", cc.message(out))
+        self.assertIn("Catch-up not possible", cc.message(out, EN))
 
     def test_message_reports_each_outcome_and_the_empty_case_only_when_empty(self):
         base = {"state": "done", "merged": [], "conflicts": [], "failed": [], "late": []}
-        empty = cc.message(dict(base))
+        empty = cc.message(dict(base), EN)
         self.assertIn("No earlier session branch", empty)
         cases = {
             "late": ({"late": ["origin/claude/x"]}, ["origin/claude/x", "lack of time"]),
@@ -268,7 +271,7 @@ class CatchUpUnitTests(unittest.TestCase):
         }
         for name, (extra, needles) in cases.items():
             with self.subTest(case=name):
-                msg = cc.message(dict(base, **extra))
+                msg = cc.message(dict(base, **extra), EN)
                 for needle in needles:
                     self.assertIn(needle, msg)
                 self.assertNotIn("No earlier session branch", msg)

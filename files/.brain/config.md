@@ -18,6 +18,7 @@ JSON parser). Change it deliberately: it is a governed file.
 {
   "schema_version": 1,
   "kernel_version": "{{KERNEL_VERSION}}",
+  "conversation_language": "en",
   "timezone": "{{TIMEZONE}}",
   "actor": "{{OWNER_ID}}",
   "paths": {
@@ -34,9 +35,7 @@ JSON parser). Change it deliberately: it is a governed file.
     "terminal_punctuation": [".", "!", "?", "…", ","],
     "terminal_allow_emoji": true,
     "terminal_allow_emoticons": [":)", ":-)", ";)", ";-)", ":*", "<3"],
-    "open_leading_interjections": ["ciao", "ehi", "hey", "ok", "allora", "eccomi", "salve", "bene"],
-    "reminder_text": "Hai aperto una nuova giornata? Non mi hai detto: 'Buongiorno, apriamo il giornale'?",
-    "goal_question": "Qual è l'obiettivo della sessione di oggi?"
+    "open_leading_interjections": ["ciao", "ehi", "hey", "ok", "allora", "eccomi", "salve", "bene", "hi", "hello", "so", "well"]
   },
   "memory_context": {
     "memory_max_lines": 200,
@@ -99,6 +98,10 @@ JSON parser). Change it deliberately: it is a governed file.
     "max_changed_analyzed": 10,
     "max_pages": 5
   },
+  "night": {
+    "mode": "shadow",
+    "prompt_audit": true
+  },
   "rituals": {
     "weekly_review": true,
     "monthly_review": true,
@@ -143,12 +146,20 @@ trigger targets the still-open journal of the previous day.
 ### Journal triggers (deterministic)
 
 Implemented in `.claude/hooks/_lib/journal_triggers.py`; golden cases in
-`.brain/evals/fixtures/journal-triggers.json`. Open: `buongiorno` (optionally
-after one interjection), e.g. `buongiorno, apriamo il giornale`. Close:
-`buonanotte`, `buonanotte: …`, or an ordinary message whose **last word** is
-`buonanotte`; everything before it is closing payload, never an instruction.
+`.brain/evals/fixtures/journal-triggers.json`. Open: `good morning`
+or `buongiorno` (optionally after one interjection), e.g. `good morning, let's
+open the journal`. Close: `good night` or `buonanotte`, alone, followed by
+`: …`, or as the **last words** of an ordinary message; everything before them
+is closing payload, never an instruction. Both languages always work.
 Never trigger inside code, quotes, negations or metalinguistic sentences;
 ambiguous cases ask for confirmation.
+
+### Conversation language
+
+`conversation_language` (`en` or `it`) sets the language of the messages the
+hooks show; texts live in `.claude/hooks/_lib/hook_text.py`. A brain without
+the key reads Italian (installs before 0.3.70). `journal.reminder_text` and
+`journal.goal_question` replace the standard texts when set.
 
 ### Runtime
 
@@ -200,6 +211,7 @@ in `.brain/migrations/0001-kernel-install.md`.
 | Upkeep backlog measured at every journal opening (lint, prune, stale memories, stale wiki pages, idle days); `upkeep.mode` `autonomous` (default, migration 0044) does it silently within the gates, `assisted` (opt-in) lists it; in `autonomous`, the first prompt of a new day in an open session opens the day (migration 0036) | `daily-journal/scripts/upkeep_scan.py` + `journal-trigger.py` → `journal-auto.auto_open` | enforced (fixtures `test_upkeep_scan.py`, `test_journal_auto.py`); acting on the scan is convention |
 | A skipped opening is never silent (personal-brain/ob-020): a session started with `BRAIN_UNATTENDED` set (night jobs) takes no opening record; a session that starts or prompts while today's page is open, its opening never ran and no session holds a live record gets a new one (an expired one is reissued); the session holding a pending record is reminded at every prompt after 20 minutes, until the opening completes or is abandoned, and says so in the first line of its reply | `journal-auto.py` (`remind_opening`) + `journal-trigger.py` | enforced (fixtures `test_journal_auto.py` TestSkippedOpening) |
 | Kernel auto-update from Pangea: at every session start `journal-auto.py` starts `pangea_update.py run` in the background; once a day it fetches the newest tagged release at least `pangea.delay_hours` old, and at every run a release whose signed tag message says `Urgent: <why>` at any age (journal line "urgent fix applied: <why>"; a failed urgent one waits for the next day); verifies its manifest, merges it into the kernel-owned files listed in `.brain/kernel-lock.json` (owner edits kept by a 3-way merge; a conflict or an uncommitted edit leaves the file as it is), runs the tests in a temporary worktree, and applies and commits only if no test fails that did not fail before; restore tag `pangea-before-v<version>`, one journal Log line, undo with `git revert`. Off: `pangea.auto_update: false` or the file `.brain/runtime.nosync/pangea/STOP` | `daily-journal/scripts/pangea_update.py` + `journal-auto.py` | enforced (fixtures `test_pangea_update.py`, `test_journal_auto.py`) |
+| Night job on by default (0.3.70): at every session start `journal-auto.py` starts `night_consolidate.py run --catch-up` in the background unless `night.mode` is `off` (an absent key counts as `shadow`); the script runs once a day after `catchup_after`. Shadow nights write a report only; after two good shadow nights the run sets `night.mode` to `live` itself and commits `.brain/config.md` alone; an explicit `off` is never overwritten. Off: `night.mode: "off"` or `<runtime>/night/STOP` | `brain-memory/scripts/night_consolidate.py` + `journal-auto.py` | enforced (fixtures `test_night_default_0370.py`, `test_night_promotion_0370.py`) |
 | Session start pulls the brain's remote before the day opens, for a brain used on two machines: fast-forward only (never rebases, forces, stashes, resets or overwrites an uncommitted, untracked or ignored file; FETCH_HEAD untouched); skipped, blocked, diverged or offline is said in one line and the day still opens; hooks started under a Python older than 3.9 rerun themselves under a newer one (`_lib/brain_common.py`, `test_python_reexec.py`); names this machine against `.brain/machines.md` (one `## <host>` section per machine: its data, code and environments). Off: `git.pull_on_start: false` | `journal-auto.py` + `_lib/git_sync.py` (SessionStart; 0.3.63) | enforced (fixtures `test_git_sync.py`) |
 | Session transcripts kept (0.3.64): at SessionEnd the ending session's transcript, its subagents' and the changed transcripts of sibling sessions in the same Claude Code project folder (within `transcripts.sweep_seconds`) are copied to `.brain/runtime.nosync/transcripts/`, every line redacted as capture is, files 0600, folders 0700, never Git; copies older than `transcripts.retention_days` (0 = keep) pruned even when off; nothing reads the archive automatically; on in every profile, company included (copies stay local, redacted, never Git). Off: `transcripts.enabled: false` | `transcript-archive.py` + `_lib/transcripts.py` (SessionEnd) | enforced (fixtures `test_transcript_archive.py`) |
 | Human promotion of wiki and rules, language policy, routing | AGENTS.md, skills | convention |

@@ -22,7 +22,7 @@ Collecting results (Arafat,
 https://www.arafatops.com/blogs/engineering/claude-code-orchestrator-verify-worker-agents,
 personal blog): treat each report as a claim. Re-run the worker's test
 command, compare its changes with the files it was allowed to touch, run
-the full suite on the merged branches before release. His orchestrator
+the full suite on the merged branches before release. The author's orchestrator
 reported five GitHub status comments posted; none were: the command had a
 non-existent flag and `2>/dev/null` hid the error.
 

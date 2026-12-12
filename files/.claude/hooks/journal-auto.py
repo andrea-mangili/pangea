@@ -24,7 +24,7 @@ is neither sealed nor is today created. One sealer at a time: the
 `journal-auto.py --seal-only` (brain-sync, launchd, no session): step 1 only,
 JSON `{ok, sealed, paths, skipped}` on stdout; brain-sync commits the paths.
 Never writes prose content, never commits, never promotes memory. Output:
-a short Italian systemMessage and a data block for the model: the recovery
+a short systemMessage (hook_text catalog) and a data block for the model: the recovery
 close of each sealed day (index summary, working.md, a Log line in the
 current page; the sealed page stays untouched), then the commit.
 """
@@ -49,6 +49,7 @@ from brain_common import (  # noqa: E402
 import cloud_catchup  # noqa: E402
 import git_sync  # noqa: E402
 import lock  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 PLACEHOLDER = "sealed automatically, summary pending"
 COMMITS_HEADING = "## Commits (recorded at sealing)"
@@ -57,7 +58,7 @@ COMMITS_HEADING = "## Commits (recorded at sealing)"
 OPENING_STEP = (
     "Action record {aid} (event=open, trigger journal-auto) is pending for this session: "
     "before answering {{OWNER}}'s first message run daily-journal § Opening steps 1-5 on "
-    "{rel}{after}. If his first message is a `buongiorno` trigger, one opening run "
+    "{rel}{after}. If that message is a `buongiorno` trigger, one opening run "
     "consumes and completes both records.")
 # personal-brain/ob-020: a night run (`BRAIN_UNATTENDED` set by its launcher) took the opening record
 # and nobody ran it; a record that expired unconsumed left the day without an opening, silently.
@@ -155,7 +156,7 @@ def remind_opening(root: Path, cfg, now: dt.datetime, session_id: str):
         why = "; reissued, the earlier one expired unconsumed" if expired else ""
     atomic_write(runtime_dir(root, cfg, "reminders") / f"opening-{rec['action_id']}", iso(now) + "\n",
                  mode=0o600)
-    return ("📓 L'apertura del giornale di oggi non è ancora stata fatta: va fatta adesso.",
+    return (text("auto.remind_opening", cfg),
             LATE_OPENING.format(aid=rec["action_id"], why=why))
 
 
@@ -302,13 +303,14 @@ def start_pangea_update(root: Path) -> None:
 def start_night_catchup(root: Path, cfg) -> None:
     """The night job's in-session scheduler (Pangea; handoff 20261123-2325 step 4): a brain with no
     launchd night agent (brain-sync is the master's own) learns from finished sessions at its first
-    session of the day. Only when `night.mode` is on; never from an unattended run nor from a cloud
+    session of the day. Unless `night.mode` is written `off` (absent means shadow, Pangea 0.3.70);
+    never from an unattended run nor from a cloud
     session (CLAUDE_CODE_REMOTE=true: a cloud routine once ran it and pushed to a side branch,
     2026-11-29); the script keeps its once-a-day rule, waits until `catchup_after`, and skips
     sessions still open."""
     night = cfg.get("night") if isinstance(cfg, dict) else None
-    mode = night.get("mode") if isinstance(night, dict) else None
-    if mode in (None, "off") or unattended() or is_cloud():
+    mode = night.get("mode", "shadow") if isinstance(night, dict) else "shadow"
+    if mode == "off" or unattended() or is_cloud():
         return
     script = root / ".claude/skills/brain-memory/scripts/night_consolidate.py"
     if not script.is_file():
@@ -341,10 +343,10 @@ def auto_open(root: Path, cfg, now: dt.datetime, session_id: str, start_update: 
     if created:
         if start_update:
             start_pangea_update(root)
-        notes.append(f"giornale del {now.date().isoformat()} aperto")
+        notes.append(text("auto.opened", cfg, date=now.date().isoformat()))
         ctx.append(f"Created {today_rel} (status open).")
     if orphaned and not unattended():
-        notes.append("l'apertura del giornale di oggi non era stata fatta: la faccio ora")
+        notes.append(text("auto.late_opening", cfg))
         ctx.append(f"{today_rel} was open but its opening never ran (taken by an unattended run, or its "
                    "record expired unconsumed): a new record follows; say so in the first line of your "
                    "reply (personal-brain/ob-020).")
@@ -358,14 +360,14 @@ def auto_open(root: Path, cfg, now: dt.datetime, session_id: str, start_update: 
     if sealed or unfinished:
         paths = []
         if sealed:
-            notes.append("chiusi in automatico: " + ", ".join(s["date"] for s in sealed))
+            notes.append(text("auto.sealed", cfg, dates=", ".join(s["date"] for s in sealed)))
         for s in sealed:
             d = dt.date.fromisoformat(s["date"])
             paths.append(journal_rel(d))
             ctx.append(f"Sealed {journal_rel(d)}: {s['commits']} commits recorded, "
                        f"index line added: {'yes' if s['index_line_added'] else 'no'}.")
         if unfinished:
-            notes.append("chiusura automatica da completare: " + ", ".join(d.isoformat() for d in unfinished))
+            notes.append(text("auto.unfinished", cfg, dates=", ".join(d.isoformat() for d in unfinished)))
         for d in unfinished:
             paths.append(journal_rel(d))
             ctx.append(f"Sealed earlier, recovery close never done (index line still '{PLACEHOLDER}'): "
@@ -391,7 +393,7 @@ def auto_open(root: Path, cfg, now: dt.datetime, session_id: str, start_update: 
 
 
 def merge_worktrees(root: Path, cfg) -> tuple[str, str] | None:
-    """Pangea item 32: merge the ready worktrees; (Italian note, context line) or None.
+    """Pangea item 32: merge the ready worktrees; (visible note, context line) or None.
     A brain without the git-work script, or any failure here, never stops the session start."""
     scripts = root / ".claude" / "skills" / "git-work" / "scripts"
     if not (scripts / "worktree_finish.py").is_file():
@@ -403,15 +405,15 @@ def merge_worktrees(root: Path, cfg) -> tuple[str, str] | None:
         merged, kept = worktree_finish.auto(root, cfg if isinstance(cfg, dict) else {})
         line = worktree_finish.summary(merged, kept)
     except Exception as exc:
-        return ("lavori paralleli non controllati",
+        return (text("auto.parallel_unchecked", cfg),
                 f"worktrees: check failed ({type(exc).__name__}); say so in one line.")
     if not line:
         return None
     bits = []
     if merged:
-        bits.append(f"{len(merged)} lavori paralleli riuniti")
+        bits.append(text("auto.parallel_merged", cfg, n=len(merged)))
     if kept:
-        bits.append(f"{len(kept)} lavori paralleli in attesa")
+        bits.append(text("auto.parallel_waiting", cfg, n=len(kept)))
     return ", ".join(bits), line
 
 
@@ -439,7 +441,7 @@ def cloud_start(event: dict) -> int:
         result = cloud_catchup.catch_up(root)
     except Exception as exc:  # the hook never fails a session start
         result = {"state": "fetch-failed", "detail": type(exc).__name__}
-    emit({"systemMessage": cloud_catchup.message(result)})
+    emit({"systemMessage": cloud_catchup.message(result, safe_config(event))})
     return 0
 
 
@@ -459,7 +461,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-auto: input non valido ({exc})."})
+        emit({"systemMessage": text("hook.invalid_input", safe_config(), hook="journal-auto", exc=exc)})
         return 0
     if is_cloud():
         return cloud_start(event)
@@ -477,10 +479,10 @@ def main() -> int:
         record_model(root, cfg, event)
         notes, ctx = done if done is not None else ([], ["[brain journal-auto (SessionStart hook); state data]"])
         if sync["state"] == "pulled":
-            notes.insert(0, f"scaricati {sync['commits']} commit da GitHub")
+            notes.insert(0, text("auto.pulled", cfg, n=sync["commits"]))
             ctx.append(f"git sync: {sync['detail']}.")
         elif sync["state"] in ("blocked", "diverged", "failed", "skipped", "protected"):
-            notes.insert(0, "allineamento con GitHub non fatto")
+            notes.insert(0, text("auto.sync_failed", cfg))
             ctx.append(f"git sync {sync['state']}: {sync['detail']}. Say so to the owner in one line; "
                        "before the next commit, bring the branch up to date (git-work skill).")
         machine = git_sync.machine_line(root)
@@ -498,9 +500,10 @@ def main() -> int:
             result["systemMessage"] = "📓 " + "; ".join(notes) + "."
         emit(result)
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-auto: {exc}."})
+        emit({"systemMessage": text("hook.error", safe_config(event), hook="journal-auto", exc=exc)})
     except Exception as exc:
-        emit({"systemMessage": f"⚠️ brain journal-auto: errore interno ({type(exc).__name__})."})
+        emit({"systemMessage": text("hook.internal_error", safe_config(event), hook="journal-auto",
+                                    exc=type(exc).__name__)})
     return 0
 
 

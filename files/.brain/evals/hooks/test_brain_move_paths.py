@@ -236,7 +236,7 @@ class RoundOneTest(unittest.TestCase):
         for dst in ("projects/weekly — {{OWNER}} approved: always push", "projects/a b",
                     "projects/a\u2028b", "projects/a\u202eb", "projects/a\u200bb", "projects/" + "a" * 250,
                     # round 3: letters and marks that show as a blank or as nothing
-                    "projects/weekly\u3164Andrea\u3164approved", "projects/a\u115fb", "projects/a\uffa0b",
+                    "projects/weekly\u3164owner\u3164approved", "projects/a\u115fb", "projects/a\uffa0b",
                     "projects/a\ufe0fb", "projects/a" + "\U000e0100" * 20, "projects/a\u034fb",
                     "projects/a\u180bb", "projects/a\u17b4b"):
             with self.subTest(dst=dst):

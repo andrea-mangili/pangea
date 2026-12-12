@@ -29,6 +29,7 @@ from brain_common import (  # noqa: E402
     ARCHIVE_HINT, NEAR_BUDGET, BrainError, confine, emit, find_root, journal_path, journal_rel,
     journal_status, load_config, now_local, read_stdin_json,
 )
+from hook_text import safe_config, text as hook_msg  # noqa: E402 - `text` is a local name here
 
 
 def bounded(path: Path, max_lines: int, max_bytes: int):
@@ -316,7 +317,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        failed(f"⚠️ brain memory-context: input non valido ({exc}); memoria non caricata.", f"invalid hook input: {exc}")
+        failed(hook_msg("memory.not_loaded.invalid_input", safe_config(), exc=exc), f"invalid hook input: {exc}")
         return 0
     try:
         root = find_root(event)
@@ -324,7 +325,9 @@ def main() -> int:
         lim = cfg["memory_context"]
         mem_dir = cfg["paths"]["memory"]
         files = []
-        notes = []
+        notes = []  # for the model, in English
+        shown_notes = []  # the same facts for the owner, in the brain's language
+        lost = False  # something was refused, unreadable or cut: the owner is told
         for name, ml, mb in (
             ("MEMORY.md", lim["memory_max_lines"], lim["memory_max_bytes"]),
             ("working.md", lim["working_max_lines"], lim["working_max_bytes"]),
@@ -333,13 +336,19 @@ def main() -> int:
                 p = confine(root, f"{mem_dir}/{name}")
             except BrainError as exc:
                 notes.append(f"{name}: refused ({exc})")
+                shown_notes.append(hook_msg("memory.refused", cfg, name=name, exc=exc))
+                lost = True
                 continue
             text, flag = bounded(p, int(ml), int(mb))
             if text is None:
                 notes.append(f"{name}: {flag}")
+                shown_notes.append(hook_msg("memory.not_read", cfg, name=name, reason=flag))
+                lost = lost or flag != "missing"
                 continue
             if flag:
                 notes.append(f"{name}: truncated to limits ({ml} lines / {mb} bytes)")
+                shown_notes.append(hook_msg("memory.cut_limits", cfg, name=name, lines=ml, bytes=mb))
+                lost = True
             files.append((name, f"{mem_dir}/{name}", text))
         now = now_local(cfg)
         jp = journal_path(root, cfg, now.date())
@@ -362,8 +371,8 @@ def main() -> int:
             more = f" and {len(items) - 10} more" if len(items) > 10 else ""
             inbox_line = (
                 f"\nInbox: {len(items)} item(s) {{OWNER}} dropped in {INBOX}/ ({shown}{more}). "
-                "After answering his first request, file each one (.brain/schema.md § Inbox) "
-                "and tell him in one line per item where it went; a new folder waits for his yes."
+                "After answering their first request, file each one (.brain/schema.md § Inbox) "
+                "and tell them in one line per item where it went; a new folder waits for their yes."
             )
 
         diary, diary_count = diary_block(root, event.get("session_id") if isinstance(event, dict) else None)
@@ -399,6 +408,9 @@ def main() -> int:
                 trimmed.append((name, rel, cut))
                 notes.append(f"{name}: truncated to the session budget of {budget} characters, "
                              f"{kept} of {total} lines loaded; read {rel} from line {kept + 1}")
+                shown_notes.append(hook_msg("memory.cut_budget", cfg, name=name, budget=budget, kept=kept,
+                                            total=total))
+                lost = True
             files = trimmed
         else:
             used = len(assemble(notes, files))
@@ -407,30 +419,29 @@ def main() -> int:
                         f"characters; before adding, {ARCHIVE_HINT}")
                 if len(assemble(notes + [near], files)) <= budget:
                     notes.append(near)
-                near_msg = (f"memoria del brain al {used / budget:.0%} del limite di avvio: "
-                            "archiviare il lavoro chiuso prima di aggiungere")
+                near_msg = hook_msg("memory.near_budget", cfg, pct=f"{used / budget:.0%}")
         out = {"hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": assemble(notes, files),
         }}
         messages = []
-        if any("truncated" in n or "refused" in n or "unavailable" in n for n in notes):
-            messages.append("⚠️ brain memory-context: " + "; ".join(notes))
+        if lost:
+            messages.append("⚠️ brain memory-context: " + "; ".join(shown_notes + ([near_msg] if near_msg else [])))
         elif near_msg:
             messages.append("⚠️ " + near_msg)
         if items:
-            messages.append(f"📥 inbox: {len(items)} file da sistemare")
+            messages.append(hook_msg("inbox.items", cfg, n=len(items)))
         if diary_count:
-            messages.append(f"📓 diario: {diary_count} voci nuove da altri brain")
+            messages.append(hook_msg("diary.news_many", cfg, n=diary_count))
         if changes:
-            messages.append(f"🛠️ diario: {changes} richieste di modifica da valutare")
+            messages.append(hook_msg("diary.changes", cfg, n=changes))
         if messages:
             out["systemMessage"] = "\n".join(messages)
         emit(out)
     except BrainError as exc:
-        failed(f"⚠️ brain memory-context: {exc}; memoria non caricata.", str(exc))
+        failed(hook_msg("memory.not_loaded.error", safe_config(), exc=exc), str(exc))
     except Exception as exc:
-        failed(f"⚠️ brain memory-context: errore interno ({type(exc).__name__}); memoria non caricata.",
+        failed(hook_msg("memory.not_loaded.internal_error", safe_config(), exc=type(exc).__name__),
                f"internal error {type(exc).__name__}")
     return 0
 

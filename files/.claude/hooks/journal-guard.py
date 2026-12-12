@@ -21,6 +21,7 @@ from brain_common import (  # noqa: E402
     runtime_dir,
 )
 from brain_common import is_cloud  # noqa: E402
+from hook_text import safe_config, text  # noqa: E402
 
 
 def unfinished(root, cfg, now, session_id):
@@ -45,7 +46,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-guard: input non valido ({exc})."})
+        emit({"systemMessage": text("hook.invalid_input", safe_config(), hook="journal-guard", exc=exc)})
         return 0
     try:
         root = find_root(event)
@@ -85,9 +86,10 @@ def main() -> int:
                 return 0
         return 0
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain journal-guard: {exc}."})
+        emit({"systemMessage": text("hook.error", safe_config(), hook="journal-guard", exc=exc)})
     except Exception as exc:
-        emit({"systemMessage": f"⚠️ brain journal-guard: errore interno ({type(exc).__name__})."})
+        emit({"systemMessage": text("hook.internal_error", safe_config(), hook="journal-guard",
+                                    exc=type(exc).__name__)})
     return 0
 
 

@@ -28,6 +28,17 @@ from test_memory_archive import note  # noqa: E402
 STEPS = SRC / ".claude/skills/daily-journal/scripts/upgrade_steps.py"
 DONE = ".brain/upgrades-done.json"
 STEP_ID = "0.3.64-memory-layout"
+ONE_STEP = """
+import sys
+from pathlib import Path
+script, step = sys.argv[1:3]
+sys.path.insert(0, str(Path(script).parent))
+import upgrade_steps as m
+m.STEPS = [s for s in m.STEPS if s[0] == step]
+assert m.STEPS, step
+sys.argv = [script] + sys.argv[3:]
+sys.exit(m.main())
+"""
 
 
 class UpgradeCase(LintCase):
@@ -53,8 +64,9 @@ class UpgradeCase(LintCase):
                               check=True, capture_output=True, text=True, timeout=60).stdout
 
     def run_steps(self, *extra):
-        p = subprocess.run([PY, str(self.f.root / STEPS.relative_to(SRC)), "run", "--root", str(self.f.root),
-                            *extra], capture_output=True, text=True, timeout=300,
+        # only the step under test: later releases add their own, with their own tests
+        p = subprocess.run([PY, "-B", "-c", ONE_STEP, str(self.f.root / STEPS.relative_to(SRC)), STEP_ID,
+                            "run", "--root", str(self.f.root), *extra], capture_output=True, text=True, timeout=300,
                            env={"PATH": "/usr/bin:/bin", "HOME": str(self.f.tmp),
                                 "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
                                 "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})

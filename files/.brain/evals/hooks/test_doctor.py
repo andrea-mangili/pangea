@@ -25,6 +25,24 @@ from test_hooks import PY, SRC  # noqa: E402
 DOCTOR = SRC / ".claude/skills/brain-lint/scripts/doctor.py"
 
 
+_STUB = None
+
+
+def setUpModule():
+    """brain_check calls `claude --version` and `claude plugin ...`: a stub answers, never the real CLI."""
+    global _STUB
+    _STUB = (tempfile.TemporaryDirectory(), os.environ.get("PATH", ""))
+    stub = Path(_STUB[0].name) / "claude"
+    stub.write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo '2.1.0 (stub)' && exit 0\nexit 1\n", encoding="utf-8")
+    stub.chmod(0o755)
+    os.environ["PATH"] = _STUB[0].name + os.pathsep + _STUB[1]
+
+
+def tearDownModule():
+    os.environ["PATH"] = _STUB[1]
+    _STUB[0].cleanup()
+
+
 def run(root: Path) -> tuple[int, dict]:
     p = subprocess.run([PY, str(DOCTOR), "--root", str(root), "--json"],
                        capture_output=True, text=True, timeout=120)

@@ -230,11 +230,17 @@ class TestJournalAuto(unittest.TestCase):
             self.assertEqual(marker.read_text(), "run --catch-up")
             marker.unlink()
 
-    def test_no_night_catch_up_when_the_night_job_is_off_or_unset(self):
-        for mode in ("off", None):
-            marker = self._night(mode)
-            start(self.b, T_NEXT)
-            self.assertFalse(self._wait(marker, tries=10), mode)
+    def test_no_night_catch_up_when_the_night_job_is_off(self):
+        marker = self._night("off")
+        start(self.b, T_NEXT)
+        self.assertFalse(self._wait(marker, tries=10))
+
+    def test_an_unset_night_mode_launches_the_catch_up(self):
+        """Pangea 0.3.70 R1 (self-maintenance-on-0370-requirement.md): an absent mode means shadow."""
+        marker = self._night(None)
+        start(self.b, T_NEXT)
+        self.assertTrue(self._wait(marker))
+        self.assertEqual(marker.read_text(), "run --catch-up")
 
     def test_an_unattended_session_never_launches_the_night_catch_up(self):
         marker = self._night("live")

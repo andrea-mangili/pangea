@@ -489,6 +489,33 @@ def dirty_paths(root: Path, env=None) -> set:
     return parse_porcelain(git(root, "status", "--porcelain", "-z", "--untracked-files=no", env=env).stdout)
 
 
+def ensure_baseline(root: Path, env=None) -> str | None:
+    """A brain whose owner never committed (unborn HEAD) gets its first commit here, before any update
+    step reads HEAD (Pangea 0.3.70 R3): `git add -A` under the brain's own .gitignore, subject
+    `kernel: Pangea <locked version> baseline (first commit)`. The owner's git identity when set,
+    else BASE_IDENTITY. Returns None when HEAD exists or the commit was made, else the reason."""
+    if git(root, "rev-parse", "--verify", "-q", "HEAD", env=env, check=False).returncode == 0:
+        return None
+    if git(root, "rev-list", "-n", "1", "--branches", "--remotes", env=env, check=False).stdout.strip():
+        return ("baseline not made: this branch has no commit but other branches do; "
+                "switch to the branch that holds the brain's history")
+    try:
+        version = json.loads((root / LOCK).read_text(encoding="utf-8")).get("version") or "unknown"
+    except (OSError, ValueError, AttributeError):
+        version = "unknown"
+    base = dict(os.environ if env is None else env)
+    if git(root, "var", "GIT_AUTHOR_IDENT", env=base, check=False).returncode != 0 \
+            or git(root, "var", "GIT_COMMITTER_IDENT", env=base, check=False).returncode != 0:
+        base.update(BASE_IDENTITY)  # a fresh Mac has no user.name / user.email
+    try:
+        git(root, "add", "-A", env=base)
+        git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m",
+            f"kernel: Pangea {version} baseline (first commit)", env=base)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        return f"baseline commit on a brain with no commit failed: {str(exc)[:300]}"
+    return None
+
+
 def head(root: Path, env=None) -> str:
     return git(root, "rev-parse", "HEAD", env=env).stdout.decode().strip()
 
@@ -664,9 +691,21 @@ def update(root, now: dt.datetime | None = None, force: bool = False, env=None) 
     except lock.LockHeld as exc:
         return {"result": "skipped", "reason": f"another update run is in progress ({exc.info.get('owner')})"}
     try:
+        why = ensure_baseline(root, env)
+        if why:
+            r = {**blank_result(), "reason": why}
+            record(root, conf, today, now, r)
+            return r
         return _run(root, conf, pconf, state_dir, now, today, force, env)
     finally:
         lock.release(lock.locks_dir(root), "pangea-update", run_lock["owner"])
+
+
+def blank_result() -> dict:
+    """Every field `record` reads, for a run that has done nothing yet."""
+    return {"result": "failed", "from": None, "to": None, "urgent": None, "added": [], "updated": [], "merged": [],
+            "removed": [], "kept": [], "conflicts": [], "rejected": [], "commit": None, "reason": "",
+            "settled": [], "replaced": [], "release_failures": []}
 
 
 def _run(root, conf, pconf, state_dir, now, today, force, env) -> dict:
@@ -688,10 +727,8 @@ def _run(root, conf, pconf, state_dir, now, today, force, env) -> dict:
         state["last_check"] = today.isoformat()
         state_p.write_text(json.dumps(state) + "\n", encoding="utf-8")
 
-    r = {"result": "failed", "from": None, "to": None, "urgent": None, "added": [], "updated": [], "merged": [],
-         "removed": [], "kept": [], "conflicts": [], "rejected": [], "commit": None, "reason": "",
-         "settled": [], "replaced": [], "release_failures": []}
-    tmp = Path(tempfile.mkdtemp(prefix="pangea-"))
+    r = blank_result()
+    tmp =Path(tempfile.mkdtemp(prefix="pangea-"))
     try:
         klock = json.loads((root / LOCK).read_text(encoding="utf-8"))
         r["from"] = klock["version"]
@@ -1333,6 +1370,9 @@ def reprofile(root, profile: str | None, now: dt.datetime | None = None, env=Non
         return {**r, "result": "refused", "reason": "master brain: its profile is its own files"}
     if not (root / LOCK).is_file():
         return {**r, "result": "refused", "reason": f"no {LOCK}: brain not connected to Pangea"}
+    why = ensure_baseline(root, env)
+    if why:
+        return {**r, "reason": why}
     if LOCK in dirty_paths(root, env):
         return {**r, "result": "refused", "reason": f"{LOCK} has uncommitted edits: commit or restore it"}
     try:

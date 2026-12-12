@@ -124,7 +124,8 @@ def main() -> int:
         emit({"hookSpecificOutput": {"hookEventName": "PostToolUseFailure",
                                      "additionalContext": "\n".join(parts)}})
     except Exception as exc:  # noqa: BLE001 - recall is never worth a blocked tool call
-        emit({"systemMessage": f"⚠️ brain error-recall: errore interno ({type(exc).__name__}); ricordi non cercati."})
+        from hook_text import safe_config, text
+        emit({"systemMessage": text("recall.internal_error", safe_config(), exc=type(exc).__name__)})
     return 0
 
 

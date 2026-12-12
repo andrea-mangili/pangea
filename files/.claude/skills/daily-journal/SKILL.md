@@ -72,7 +72,7 @@ session of the day and writes one action record (event=open, trigger_kind
 `journal-auto`) for that session, also when it only sealed a past day while
 today is open. Run all five steps on it before answering {{OWNER}}'s first
 message, whatever that message is, even one that says to wait for a go (the
-recovery close and its commit too), because the briefing is how he learns
+recovery close and its commit too), because the briefing is how they learn
 the brain's state: no greeting is needed, and journal-guard requests one
 continuation if the session stops with it unconsumed. "buongiorno" is an alias: it gives the full briefing on request
 through its own record; one run consumes and completes both records. If
@@ -127,8 +127,12 @@ so.
    read the newest `.brain/runtime.nosync/night/shadow-<date>.md` not yet
    named in a Log line and judge it (are the would-apply lessons right, are
    the rejections right, did the input carry enough signal): one Log line
-   with the verdict, and one briefing line; after 1 to 3 good shadow runs,
-   propose live (lessons enter skills by themselves once it looks right).
+   with the verdict, and one briefing line with the good shadow nights
+   counted (`good_shadow` in `status`). Nobody is asked to turn it live:
+   after two good shadow nights the run itself sets `night.mode` to `live`
+   and commits `.brain/config.md` (`promoted_at` in `status`); the next
+   opening writes one Log line and one briefing line ("night job now
+   live"). An explicit `off` in the config is the owner's and stays.
    While the mode is `live`, read the newest
    `.brain/runtime.nosync/night/live-<date>.md` not yet named in a Log line
    (what the night wrote and committed, any failure) and the open `- [ ]`
@@ -145,8 +149,10 @@ so.
    journal. Goals in `memory/working.md` are standing goals for the
    briefing (step 3), not today's goal: they never count as known here,
    because the session may be about something else. If no goal is known,
-   end the briefing with exactly:
-   `Qual è l'obiettivo della sessione di oggi?`
+   end the briefing with exactly the goal question of the brain's
+   `conversation_language`: `Qual è l'obiettivo della sessione di oggi?`
+   (`it`, or no key) or `What is the goal of today's session?` (`en`); a
+   `journal.goal_question` in the config wins.
 5. `journal_state.py complete-open <action_id>`.
 
 ## Upkeep (opening step 2)
@@ -158,7 +164,9 @@ oldest first; `deferred` counts the rest), `inbox` (files waiting in
 `inbox/`), `wiki-curate` (no `curate` entry in `wiki/log.md` for 7 days,
 `last` = the previous one), `instructions-rewrite`
 (`instructions.rewrite_due` in `.brain/config.md` reached, unset = six
-months after the first journal day), plus `idle_days` and
+months after the first journal day), `weekly-review` (`rituals.weekly_review`
+on, a source followed, no `reports/weekly/` report for this ISO week),
+`scope` (`.brain/scope.md` still `not-defined`), plus `idle_days` and
 `after_idle` (7 days or more without a journal page). It runs at every
 opening, so the backlog is caught whatever the owner asks that day and
 however long the brain sat idle. The same step runs
@@ -172,7 +180,7 @@ grading).
 - **`autonomous`** (kernel default, every profile):
   before the briefing, the session does the work itself,
   inside the gates of `AGENTS.md` § 8, **silently**, because the owner
-  wants upkeep off his plate: it
+  wants upkeep off their plate: it
   never proposes, asks or lists upkeep; the trace is the journal Log line
   and the procedure's own report, and the owner reverts by saying so.
   The briefing mentions upkeep only when something needs the owner (a
@@ -190,6 +198,10 @@ grading).
     drive a decision in the task at hand (`AGENTS.md` § 10).
   - `prune`: run `brain-prune` and apply every destiny, removals
     included; nothing is asked or listed.
+  - `weekly-review`: run `source-watch` for the item's `week` (its phase
+    rules apply); one Log line with the report path.
+  - `scope`: the one upkeep item the briefing always names: one line asking
+    the owner to run the guided setup (`/define-scope`); never run unasked.
   - `inbox`: ingest each listed file with `llm-wiki` (the brain's source
     gate still applies: a file that fails it stays, with one Log line
     saying why); an ingested file leaves `inbox/` as its raw record.
@@ -332,10 +344,10 @@ journal-auto (that day's commits, an index placeholder line), without asking
    appeared, kept when carried again. Past 14 days it moves to
    `memory/backlog.md`, date kept: nothing ages out of sight.
 6. **Memory nudge** (migration 0018): go through the session for {{OWNER}}'s
-   corrections of how the model works and his durable statements
+   corrections of how the model works and the owner's durable statements
    (preferences, constraints, decisions). Each one not yet in
    `MEMORY.md` → a memory per brain-memory § write (`trust: user-said`
-   only when quoting him, else `agent-written`); a recurring procedural
+   only when quoting them, else `agent-written`); a recurring procedural
    correction goes through brain-memory § correct. Other persistent
    learnings → memories too (`agent-written`), sources pointing to the
    journal day.
@@ -364,7 +376,7 @@ journal-auto (that day's commits, an index placeholder line), without asking
    asking (`AGENTS.md` § 8); for files it did not make that no longer look
    needed, list them (path, size, why) and ask {{OWNER}} once, before the
    commit (`pref-storage-hygiene`). Log one line: what was freed, what
-   waits for him.
+   waits for them.
 6d. Rebuild the root catalog: `python3 .claude/skills/brain-lint/scripts/brain_index.py`.
 7. Git mode from `.brain/config.md`: `push` (`git.push_on_close` true),
    `local` (`git.commit_on_close` true, no remote: commit only) or `off`

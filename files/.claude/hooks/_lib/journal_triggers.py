@@ -17,22 +17,35 @@ import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 MASK = "\x00"
-OPEN_RE = r"buon\s?giorno"
-CLOSE_RE = r"buona\s?notte"
+# Both languages are always accepted, whatever conversation_language says (0.3.70).
+OPEN_RE = r"(?:buon\s?giorno|good\s?morning)"
+CLOSE_RE = r"(?:buona\s?notte|good\s?night)"
+OPEN_CANON_RE = r"^\s*,?\s*(?:apriamo il giornale|let['’]?s open the journal)"
+CLOSE_CANON_RE = r"^\s*,?\s*(?:chiudiamo il giornale|let['’]?s close the journal)"
 LETTER = r"[^\W\d_]"  # any Unicode letter
 WORD_RE = re.compile(r"[^\W_]+(?:'[^\W_]+)?", re.U)
 SENTENCE_BREAK = re.compile(r"[.!?;\n]")
 
-NEGATIONS = {"non", "mai", "nemmeno", "neanche", "neppure", "senza", "no"}
-CONDITIONALS = {"se", "quando", "qualora", "appena", "finché", "finche"}
+NEGATIONS = {"non", "mai", "nemmeno", "neanche", "neppure", "senza", "no",
+             "not", "never", "dont", "wont", "cannot", "without"}  # plus every "…n't" (_negates)
+# "good night" inside an English sentence is often a thing or a report, not a goodbye ("had a good
+# night", "a button that says good night"): after these words it never closes the day.
+EN_NIGHT_NOUN = {"a", "an", "the", "my", "your", "our", "their", "every", "another", "really", "very", "such"}
+EN_NIGHT_REPORT = {"says", "told", "tells", "wished", "called", "titled", "named", "labeled", "labelled"}
+CONDITIONALS = {"se", "quando", "qualora", "appena", "finché", "finche",
+                "if", "when", "once", "unless", "until", "before", "after"}
 CONDITIONAL_PHRASES = ("prima di", "dopo che", "nel caso")
-MODALS = {"voglio", "vorrei", "devo", "dovrei", "posso", "potrei", "bisogna", "dobbiamo", "vuoi"}
-SAY_VERBS = {"dire", "dico", "dici", "dirti", "dirvi", "dirò", "diro", "detto", "scrivere", "scrivo", "scrivi"}
+MODALS = {"voglio", "vorrei", "devo", "dovrei", "posso", "potrei", "bisogna", "dobbiamo", "vuoi",
+          "want", "would", "should", "must", "can", "could", "need", "will"}
+SAY_VERBS = {"dire", "dico", "dici", "dirti", "dirvi", "dirò", "diro", "detto", "scrivere", "scrivo", "scrivi",
+             "say", "said", "saying", "tell", "write", "type"}
 META_PATTERNS = [
     r"\bla parola\b", r"\bparola\b", r"\bparole\b", r"\bsi scrive\b", r"\bsi dice\b",
     r"\bsignifica\b", r"\bsignificato\b", r"\bvuol dire\b", r"\bvuole dire\b",
     r"\btradu\w*", r"\bpronunci\w*", r"\bsinonim\w*", r"\bortografia\b",
     r"\bspelling\b", r"\btrigger\b", r"\bcomando\b", r"\besempio\b",
+    r"\bthe word\b", r"\bmeans\b", r"\bmeaning\b", r"\btranslat\w*", r"\bspell\w*",
+    r"\bsynonym\w*", r"\bpronounc\w*", r"\bexample\b", r"\bcommand\b",
 ]
 QUOTE_PAIRS = [('"', '"'), ("“", "”"), ("«", "»"), ("„", "“"), ("‘", "’")]
 # Context blocks the IDE extension adds around the typed text (opened file,
@@ -124,7 +137,11 @@ def _strip_terminal(text: str, cfg: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _words(s: str) -> List[str]:
-    return [_lower(w) for w in WORD_RE.findall(s.replace(MASK, " "))]
+    return [_lower(w) for w in WORD_RE.findall(s.replace(MASK, " ").replace("’", "'"))]
+
+
+def _negates(word: str) -> bool:
+    return word in NEGATIONS or word.endswith("n't")
 
 
 def _sentence_bounds(masked: str, start: int) -> int:
@@ -164,7 +181,7 @@ def _classify_open(text: str, masked: str, cfg: Dict[str, Any]) -> Optional[Dict
         return _result("none", None, None, "open-metalinguistic")
     rest = text[greet_end:]
     rest_stripped, _ = _strip_terminal(rest, cfg)
-    canon = re.match(r"^\s*,?\s*apriamo il giornale", _lower(rest_stripped))
+    canon = re.match(OPEN_CANON_RE, _lower(rest_stripped))
     if not rest_stripped.strip():
         return _result("open", "exact", None, "open-exact")
     if canon:
@@ -186,7 +203,7 @@ def _classify_close(text: str, masked: str, cfg: Dict[str, Any]) -> Optional[Dic
         rest_stripped, _ = _strip_terminal(rest, cfg)
         if not rest_stripped.strip():
             return _result("close", "exact", None, "close-exact")
-        canon = re.match(r"^\s*,?\s*chiudiamo il giornale", _lower(rest_stripped))
+        canon = re.match(CLOSE_CANON_RE, _lower(rest_stripped))
         if canon:
             after = rest_stripped[canon.end():]
             if not after.strip():
@@ -210,10 +227,13 @@ def _classify_close(text: str, masked: str, cfg: Dict[str, Any]) -> Optional[Dic
     before = _words(sentence)
     if _has_meta(stripped_masked[sent_start:]):
         return _result("none", None, None, "close-metalinguistic")
-    if any(w in NEGATIONS for w in before[-4:]):
+    if any(_negates(w) for w in before[-4:]):
         return _result("none", None, None, "close-negated")
+    if _lower(tm.group(1)).startswith("good") and (
+            before[-1:] and before[-1] in EN_NIGHT_NOUN or EN_NIGHT_REPORT.intersection(before[-3:])):
+        return _result("none", None, None, "close-reported")
     payload = _clean_payload(text[:start])
-    if any(w in NEGATIONS for w in before):
+    if any(_negates(w) for w in before):
         return _result("ambiguous", "terminal", payload, "close-negation-in-sentence")
     low_sentence = _lower(sentence)
     if any(w in CONDITIONALS for w in before) or any(p in low_sentence for p in CONDITIONAL_PHRASES):

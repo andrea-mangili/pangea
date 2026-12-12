@@ -34,6 +34,7 @@ from brain_common import (  # noqa: E402
     BrainError, append_line, emit, find_root, is_cloud, iso, load_config,
     now_local, read_stdin_json, rel_inside, runtime_dir, sha256_text,
 )
+from hook_text import safe_config, text  # noqa: E402
 
 PATH_KEYS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
              "NotebookEdit": "notebook_path"}
@@ -83,7 +84,7 @@ def main() -> int:
     try:
         event = read_stdin_json()
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain action-audit: input non valido ({exc}); evento non registrato."})
+        emit({"systemMessage": text("audit.invalid_input", safe_config(), exc=exc)})
         return 0
     try:
         root = find_root(event)
@@ -172,9 +173,9 @@ def main() -> int:
         log = runtime_dir(root, cfg, "audit") / f"{now.date().isoformat()}.jsonl"
         append_line(log, json.dumps(entry, ensure_ascii=False))
     except BrainError as exc:
-        emit({"systemMessage": f"⚠️ brain action-audit: {exc}; evento non registrato."})
+        emit({"systemMessage": text("audit.error", safe_config(), exc=exc)})
     except Exception as exc:
-        emit({"systemMessage": f"⚠️ brain action-audit: errore interno ({type(exc).__name__}); evento non registrato."})
+        emit({"systemMessage": text("audit.internal_error", safe_config(), exc=type(exc).__name__)})
     return 0
 
 
